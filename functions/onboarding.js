@@ -21,6 +21,7 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { defineSecret } = require('firebase-functions/params');
+const { brandedEmail } = require('./emailTemplates');
 
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
@@ -137,21 +138,12 @@ async function sendEmail(to, subject, html, options = {}) {
   return JSON.parse(body);
 }
 
-/** Branded, mobile friendly email layout. `bodyHtml` must already be escaped. */
-function layout(title, bodyHtml, button) {
+/** Branded email (shared InnoVend template from emailTemplates.js). `bodyHtml` must already be escaped. */
+function layout(title, bodyHtml, button, preheader = '') {
   const btn = button
-    ? `<p style="margin:28px 0;"><a href="${esc(button.url)}" style="background:#3b82f6;color:#ffffff;text-decoration:none;padding:14px 26px;border-radius:10px;font-weight:600;display:inline-block;">${esc(button.label)}</a></p>`
+    ? `<p style="margin:28px 0 8px 0;"><a href="${esc(button.url)}" style="background-color:#2563eb;color:#ffffff;text-decoration:none;padding:14px 26px;border-radius:10px;font-weight:bold;display:inline-block;font-family:Arial,Helvetica,sans-serif;">${esc(button.label)}</a></p>`
     : '';
-  return `<!DOCTYPE html><html><body style="margin:0;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-  <div style="max-width:560px;margin:0 auto;padding:24px 16px;">
-    <div style="background:#0f172a;border-radius:14px 14px 0 0;padding:20px 24px;color:#ffffff;font-size:20px;font-weight:700;">InnoVend</div>
-    <div style="background:#ffffff;border-radius:0 0 14px 14px;padding:28px 24px;line-height:1.55;font-size:15px;">
-      <h2 style="margin:0 0 16px;font-size:20px;">${esc(title)}</h2>
-      ${bodyHtml}
-      ${btn}
-    </div>
-    <p style="color:#64748b;font-size:12px;text-align:center;margin-top:16px;">InnoVend LLC · Montgomery County, Maryland · <a href="${SITE_URL}" style="color:#64748b;">innovend.net</a></p>
-  </div></body></html>`;
+  return brandedEmail({ preheader: preheader || title, title, bodyHtml: `${bodyHtml}${btn}` });
 }
 
 function rows(pairs) {

@@ -1,6 +1,7 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
+const { escapeHtml, brandedEmail, codeBox, buildAdmin2FAEmail } = require('./emailTemplates');
 
 admin.initializeApp();
 
@@ -20,7 +21,7 @@ const EMAIL_FROM = 'InnoVend <hello@innovend.net>';
 const withEmail = functions.runWith({ secrets: [RESEND_API_KEY] });
 
 // Email helper function using Resend
-async function sendEmail(to, subject, html) {
+async function sendEmail(to, subject, html, text) {
   let apiKey;
   try {
     apiKey = RESEND_API_KEY.value();
@@ -42,8 +43,10 @@ async function sendEmail(to, subject, html) {
       body: JSON.stringify({
         from: EMAIL_FROM,
         to: [to],
+        reply_to: 'hello@innovend.net',
         subject,
-        html
+        html,
+        ...(text ? { text } : {})
       })
     });
     const body = await response.text();
@@ -57,6 +60,8 @@ async function sendEmail(to, subject, html) {
     throw error;
   }
 }
+
+
 
 // Generate random 6-digit code
 function generateVerificationCode() {
@@ -716,19 +721,8 @@ exports.sendAdmin2FACode = withEmail.https.onCall(async (data, context) => {
     });
 
     // Send email with 2FA code
-    await sendEmail(
-      email,
-      'Your Admin 2FA Code - InnoVend',
-      `
-        <h2>Admin Login Verification</h2>
-        <p>Your two-factor authentication code is:</p>
-        <h1 style="font-size: 36px; letter-spacing: 8px; color: #3b82f6; font-family: monospace;">${code}</h1>
-        <p><strong>This code will expire in 10 minutes.</strong></p>
-        <p>If you didn't attempt to log in, please contact us immediately at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
-        <br>
-        <p>Best regards,<br>InnoVend Security Team</p>
-      `
-    );
+    const twoFAEmail = buildAdmin2FAEmail(code);
+    await sendEmail(email, twoFAEmail.subject, twoFAEmail.html, twoFAEmail.text);
 
     return {
       success: true,
@@ -848,15 +842,17 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
     await sendEmail(
       normalizedEmail,
       'Password Reset Request - InnoVend',
-      `
-        <h2>Password Reset Request</h2>
-        <p>We received a request to reset your password. Your verification code is:</p>
-        <h1 style="font-size: 36px; letter-spacing: 8px; color: #3b82f6; font-family: monospace;">${resetCode}</h1>
-        <p><strong>This code will expire in 1 hour.</strong></p>
-        <p>If you didn't request this, please ignore this email or contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
-        <br>
-        <p>Best regards,<br>InnoVend Team</p>
-      `
+      brandedEmail({
+        preheader: `Your InnoVend password reset code is ${resetCode}. It expires in 1 hour.`,
+        title: 'Password Reset Request',
+        bodyHtml: `
+        <p style="margin:0 0 12px 0;">We received a request to reset your password. Your verification code is:</p>
+        ${codeBox(resetCode)}
+        <p style="margin:0 0 12px 0;"><strong>This code will expire in 1 hour.</strong></p>
+        <p style="margin:0 0 16px 0;">If you didn't request this, please ignore this email or contact us at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a>.</p>
+        <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
+      }),
+      `InnoVend LLC - Password Reset Request\n\nWe received a request to reset your password. Your verification code is: ${resetCode}\n\nThis code will expire in 1 hour.\n\nIf you didn't request this, please ignore this email or contact us at hello@innovend.net.\n\nBest regards,\nInnoVend Team`
     );
 
     return {
@@ -939,13 +935,15 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
     await sendEmail(
       normalizedEmail,
       'Password Successfully Reset - InnoVend',
-      `
-        <h2>Password Reset Successful</h2>
-        <p>Your password has been successfully reset.</p>
-        <p>If you did not make this change, please contact us immediately at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
-        <br>
-        <p>Best regards,<br>InnoVend Team</p>
-      `
+      brandedEmail({
+        preheader: 'Your InnoVend password was just changed.',
+        title: 'Password Reset Successful',
+        bodyHtml: `
+        <p style="margin:0 0 12px 0;">Your password has been successfully reset.</p>
+        <p style="margin:0 0 16px 0;">If you did not make this change, please contact us immediately at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a>.</p>
+        <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
+      }),
+      'InnoVend LLC - Password Reset Successful\n\nYour password has been successfully reset.\n\nIf you did not make this change, please contact us immediately at hello@innovend.net.\n\nBest regards,\nInnoVend Team'
     );
 
     return {
@@ -976,21 +974,23 @@ exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, con
     await sendEmail(
       email,
       'Service Request Received - InnoVend',
-      `
-        <h2>Thank You for Your Interest!</h2>
-        <p>Dear ${firstName} ${lastName},</p>
-        <p>We've received your service request for <strong>${businessName}</strong> and are excited to work with you!</p>
-        <h3>What's Next?</h3>
-        <ul>
+      brandedEmail({
+        preheader: "We've received your service request. Here's what happens next.",
+        title: 'Thank You for Your Interest!',
+        bodyHtml: `
+        <p style="margin:0 0 12px 0;">Dear ${escapeHtml(firstName)} ${escapeHtml(lastName)},</p>
+        <p style="margin:0 0 16px 0;">We've received your service request for <strong>${escapeHtml(businessName)}</strong> and are excited to work with you!</p>
+        <h2 style="margin:0 0 8px 0;font-size:17px;color:#0f172a;">What's Next?</h2>
+        <ul style="margin:0 0 16px 0;padding-left:20px;">
           <li>Our team will review your request within 1-2 business days</li>
           <li>We'll contact you to discuss machine placement options</li>
           <li>We'll schedule a site visit to assess the best location</li>
         </ul>
-        <p>In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net">hello@innovend.net</a> or call us.</p>
-        <br>
-        <p>Best regards,<br>The InnoVend Team</p>
-        <p style="color: #6b7280; font-size: 12px; margin-top: 20px;">InnoVend LLC<br>Serving North Potomac, Rockville, Gaithersburg & Surrounding Areas</p>
-      `
+        <p style="margin:0 0 16px 0;">In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a> or call us.</p>
+        <p style="margin:0;">Best regards,<br>The InnoVend Team</p>
+        <p style="margin:16px 0 0 0;color:#6b7280;font-size:12px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
+      }),
+      `InnoVend LLC - Thank You for Your Interest!\n\nDear ${firstName || ''} ${lastName || ''},\n\nWe've received your service request for ${businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 1-2 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`
     );
 
     return { success: true };
