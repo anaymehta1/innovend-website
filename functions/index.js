@@ -6,6 +6,11 @@ admin.initializeApp();
 
 const db = admin.firestore();
 const auth = admin.auth();
+const { FieldValue, Timestamp } = require('firebase-admin/firestore');
+
+// Client onboarding, client portal requests and shared notification helpers.
+const onboarding = require('./onboarding');
+Object.assign(exports, onboarding);
 
 // Email is sent with Resend (https://resend.com). The API key is a Firebase secret:
 //   firebase functions:secrets:set RESEND_API_KEY --project innovend-980b3
@@ -238,7 +243,7 @@ exports.validateAndCreateAccount = functions.https.onCall(async (data, context) 
     batch.update(codeRef, {
       used: true,
       usedBy: userRecord.uid,
-      usedAt: admin.firestore.FieldValue.serverTimestamp()
+      usedAt: FieldValue.serverTimestamp()
     });
 
     // Create user profile in Firestore
@@ -254,8 +259,8 @@ exports.validateAndCreateAccount = functions.https.onCall(async (data, context) 
       role: 'client',
       clientCode: normalizedCode,
       machineId: null,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
     });
 
     // Commit the batch
@@ -347,8 +352,8 @@ exports.createClientCode = functions.https.onCall(async (data, context) => {
       used: false,
       usedBy: null,
       usedAt: null,
-      expiresAt: expiresAt ? admin.firestore.Timestamp.fromDate(new Date(expiresAt)) : null,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      expiresAt: expiresAt ? Timestamp.fromDate(new Date(expiresAt)) : null,
+      createdAt: FieldValue.serverTimestamp(),
       createdBy: context.auth.uid
     });
 
@@ -425,7 +430,7 @@ exports.updateUserProfile = functions.https.onCall(async (data, context) => {
 
     // Prepare update data
     const updateData = {
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      updatedAt: FieldValue.serverTimestamp()
     };
 
     if (firstName !== undefined) updateData.firstName = firstName.trim();
@@ -486,7 +491,7 @@ exports.logFailedAdminLogin = functions.https.onCall(async (data, context) => {
     await db.collection('failedAdminLogins').add({
       email: email || 'unknown',
       reason: reason || 'unauthorized',
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      timestamp: FieldValue.serverTimestamp(),
       ipAddress: context.rawRequest?.ip || 'unknown'
     });
 
@@ -612,8 +617,8 @@ exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
     await lockoutRef.set({
       email: normalizedEmail,
       attemptCount,
-      lastAttempt: admin.firestore.FieldValue.serverTimestamp(),
-      lockoutUntil: lockoutUntil ? admin.firestore.Timestamp.fromDate(lockoutUntil) : null
+      lastAttempt: FieldValue.serverTimestamp(),
+      lockoutUntil: lockoutUntil ? Timestamp.fromDate(lockoutUntil) : null
     });
 
     return {
@@ -705,9 +710,9 @@ exports.sendAdmin2FACode = withEmail.https.onCall(async (data, context) => {
     await db.collection('twoFactorCodes').doc(email.toLowerCase()).set({
       code,
       email: email.toLowerCase(),
-      expiresAt: admin.firestore.Timestamp.fromDate(expiresAt),
+      expiresAt: Timestamp.fromDate(expiresAt),
       used: false,
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
+      createdAt: FieldValue.serverTimestamp()
     });
 
     // Send email with 2FA code
@@ -834,9 +839,9 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
     await db.collection('passwordResets').doc(normalizedEmail).set({
       email: normalizedEmail,
       resetCode,
-      expiresAt: admin.firestore.Timestamp.fromDate(expiresAt),
+      expiresAt: Timestamp.fromDate(expiresAt),
       used: false,
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
+      createdAt: FieldValue.serverTimestamp()
     });
 
     // Send email
@@ -926,7 +931,7 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
     await db.collection('passwordChanges').add({
       email: normalizedEmail,
       userId: userRecord.uid,
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      timestamp: FieldValue.serverTimestamp(),
       method: 'reset-with-code'
     });
 
@@ -998,35 +1003,35 @@ exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, con
 });
 
 /**
- * Firestore trigger: Send admin notification when new service request is submitted
+ * Firestore trigger: notify admins (Settings > Notifications in the admin portal)
+ * when the public "Request Services" form is submitted.
  */
 exports.onNewServiceRequest = withEmail.firestore
   .document('serviceRequests/{requestId}')
   .onCreate(async (snap, context) => {
+    const { notifyAdmins, formatPhone, logActivity } = onboarding._helpers;
     try {
-      const requestData = snap.data();
-      const adminEmail = 'anay.mehta@innovend.net';
-
-      await sendEmail(
-        adminEmail,
-        'New Service Request - InnoVend',
-        `
-          <h2>New Service Request Received</h2>
-          <p><strong>Business:</strong> ${requestData.businessName || 'N/A'}</p>
-          <p><strong>Contact:</strong> ${requestData.firstName || ''} ${requestData.lastName || ''}</p>
-          <p><strong>Email:</strong> ${requestData.email || 'N/A'}</p>
-          <p><strong>Phone:</strong> ${requestData.phone || 'N/A'}</p>
-          <p><strong>Location Type:</strong> ${requestData.locationType || 'N/A'}</p>
-          <p><strong>Currently Has Vending:</strong> ${requestData.hasVending || 'N/A'}</p>
-          <p><strong>Daily Foot Traffic:</strong> ${requestData.footTraffic || 'N/A'}</p>
-          <p><strong>Preferred Contact:</strong> ${requestData.preferredContact || 'N/A'}</p>
-          <p><strong>Additional Info:</strong> ${requestData.additionalInfo || 'None'}</p>
-          <br>
-          <p>View in <a href="https://innovend.net/admin">Admin Dashboard</a></p>
-        `
+      const r = snap.data();
+      const other = (v, o) => (v === 'Other' && o ? `Other: ${o}` : v);
+      await notifyAdmins(
+        `New service request: ${r.businessName || 'website'} - InnoVend`,
+        'New service request from the website',
+        [
+          ['Business', r.businessName],
+          ['Contact', `${r.firstName || ''} ${r.lastName || ''}`],
+          ['Email', r.email],
+          ['Phone', formatPhone(r.phone)],
+          ['Address', [r.address, r.city, r.state, r.zip].filter(Boolean).join(', ')],
+          ['Location type', other(r.locationType, r.locationTypeOther)],
+          ['Has vending now', r.hasVending],
+          ['People per day', r.dailyPeopleCount],
+          ['Preferred contact', other(r.contactMethod, r.contactMethodOther)],
+          ['Heard about us', r.hearAbout || r.howHeard],
+          ['Referral', r.referral || r.referralName],
+          ['Additional info', r.additionalInfo],
+        ]
       );
-
-      console.log('Admin notified of new service request');
+      await logActivity('service_request', `Service request from ${r.businessName || r.email}`, { requestId: context.params.requestId });
       return { success: true };
     } catch (error) {
       console.error('Error notifying admin of service request:', error);
@@ -1035,38 +1040,26 @@ exports.onNewServiceRequest = withEmail.firestore
   });
 
 /**
- * Firestore trigger: Send admin notification when new feedback/bug report is submitted
+ * Firestore trigger: notify admins when the feedback / bug report form is submitted.
  */
 exports.onNewFeedback = withEmail.firestore
   .document('feedback/{feedbackId}')
   .onCreate(async (snap, context) => {
+    const { notifyAdmins, logActivity } = onboarding._helpers;
     try {
-      const feedbackData = snap.data();
-      const adminEmail = 'anay.mehta@innovend.net';
-
-      const typeColors = {
-        bug: '#ef4444',
-        feature: '#3b82f6',
-        improvement: '#10b981',
-        other: '#6b7280',
-        outage: '#dc2626'
-      };
-
-      await sendEmail(
-        adminEmail,
-        `New ${feedbackData.type || 'Feedback'} Report - InnoVend`,
-        `
-          <h2 style="color: ${typeColors[feedbackData.type] || '#6b7280'}">New ${feedbackData.type || 'Feedback'} Report</h2>
-          <p><strong>Type:</strong> ${feedbackData.type || 'N/A'}</p>
-          <p><strong>Description:</strong></p>
-          <p style="background: #f3f4f6; padding: 12px; border-radius: 8px;">${feedbackData.description || 'No description'}</p>
-          <p><strong>Submitted:</strong> ${new Date().toLocaleString()}</p>
-          <br>
-          <p>View in <a href="https://innovend.net/admin">Admin Dashboard</a></p>
-        `
+      const f = snap.data();
+      await notifyAdmins(
+        `New ${f.type || 'feedback'} report - InnoVend`,
+        `New ${f.type || 'feedback'} from the website`,
+        [
+          ['Type', f.type],
+          ['Subject', f.subject],
+          ['From', f.userEmail || f.contactEmail || 'Anonymous'],
+          ['Page', f.url],
+          ['Details', f.description],
+        ]
       );
-
-      console.log('Admin notified of new feedback');
+      await logActivity('feedback', `${f.type || 'Feedback'}: ${f.subject || ''}`, { feedbackId: context.params.feedbackId });
       return { success: true };
     } catch (error) {
       console.error('Error notifying admin of feedback:', error);
@@ -1087,7 +1080,7 @@ exports.onFailedAdminLogin = withEmail.firestore
       // Only notify on suspicious patterns (multiple failures)
       const recentFailures = await db.collection('failedAdminLogins')
         .where('email', '==', loginData.email)
-        .where('timestamp', '>', admin.firestore.Timestamp.fromDate(new Date(Date.now() - 60 * 60 * 1000)))
+        .where('timestamp', '>', Timestamp.fromDate(new Date(Date.now() - 60 * 60 * 1000)))
         .get();
 
       if (recentFailures.size >= 3) {
@@ -1133,7 +1126,7 @@ exports.trackAnalytics = functions.https.onCall(async (data, context) => {
       sessionId: sessionId || 'anonymous',
       referrer: referrer || 'direct',
       userAgent: userAgent || 'unknown',
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      timestamp: FieldValue.serverTimestamp(),
       date: new Date().toISOString().split('T')[0]
     });
 
@@ -1165,8 +1158,8 @@ exports.updateLiveViewer = functions.https.onCall(async (data, context) => {
       sessionId,
       page: page || '/',
       section: section || 'unknown',
-      lastSeen: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      lastSeen: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
     }, { merge: true });
 
     return { success: true };
@@ -1205,7 +1198,7 @@ exports.cleanupStaleLiveViewers = functions.pubsub
       const staleThreshold = new Date(Date.now() - 5 * 60 * 1000); // 5 minutes ago
 
       const staleViewers = await db.collection('liveViewers')
-        .where('lastSeen', '<', admin.firestore.Timestamp.fromDate(staleThreshold))
+        .where('lastSeen', '<', Timestamp.fromDate(staleThreshold))
         .get();
 
       const batch = db.batch();

@@ -1,47 +1,179 @@
 rules_version = '2';
+// InnoVend Firestore rules.
+// Built from the rules deployed on 2026-07-18 (kept in live-snapshot/firestore.rules.deployed),
+// plus: client portal access, onboarding, and a fix so users cannot change their own role.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper function to check if user is authenticated
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Helper function to check if user is admin
-    function isAdmin() {
-      return isAuthenticated() &&
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    // Helper function to check if user is accessing their own document
+    function isAdmin() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             me().role == 'admin';
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Users collection - read/write own profile, admins can read/write all
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+    // Business the signed in client belongs to ('' if none).
+    function myBusinessId() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid))
+               ? me().get('businessId', '') : '';
     }
 
-    // Machines collection - users can read their own machine, admins can read/write all
+    function isActiveClient() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             me().get('status', 'active') != 'disabled';
+    }
+
+    function onlyChanges(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // Users: owners read their profile and may edit only personal fields.
+    // Role, email, business/machine links, status and notes are admin/Cloud Function only.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin() ||
+                    (isOwner(userId) &&
+                     onlyChanges(['firstName', 'lastName', 'phone', 'title', 'username', 'preferences', 'updatedAt', 'lastLoginAt']));
+      allow delete: if isAdmin();
+    }
+
+    // Machines: clients can read machines of their business or assigned to them.
     match /machines/{machineId} {
-      allow read: if isAuthenticated() &&
-                  (resource.data.userId == request.auth.uid || isAdmin());
+      allow read: if isAdmin() ||
+                  (isActiveClient() &&
+                   (resource.data.get('businessId', null) == myBusinessId() && myBusinessId() != '' ||
+                    request.auth.uid in resource.data.get('assignedUsers', []) ||
+                    resource.data.get('userId', null) == request.auth.uid));
       allow write: if isAdmin();
     }
 
-    // Client codes - only admins and Cloud Functions can access
-    // Cloud Functions have admin privileges by default
+    // Businesses: clients can read their own business.
+    match /businesses/{businessId} {
+      allow read: if isAdmin() || (isActiveClient() && myBusinessId() == businessId);
+      allow write: if isAdmin();
+    }
+
+    // Client codes (older signup flow) - admins only; Cloud Functions bypass rules.
     match /clientCodes/{code} {
       allow read, write: if isAdmin();
     }
 
-    // Transactions - users can read their own transactions, admins can read all
     match /transactions/{transactionId} {
       allow read: if isAuthenticated() &&
                   (resource.data.userId == request.auth.uid || isAdmin());
       allow write: if isAdmin();
+    }
+
+    // Public "Request Services" form.
+    match /serviceRequests/{requestId} {
+      allow create: if request.resource.data.keys().size() < 40 &&
+                    request.resource.data.get('email', '') is string &&
+                    request.resource.data.get('email', '').size() < 200;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Feedback / bug report form.
+    match /feedback/{feedbackId} {
+      allow create: if request.resource.data.keys().size() < 30 &&
+                    request.resource.data.get('description', '') is string &&
+                    request.resource.data.get('description', '').size() < 10000;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Client portal requests (restock, problems, refunds...).
+    match /clientRequests/{requestId} {
+      allow create: if isActiveClient() &&
+                    request.resource.data.userId == request.auth.uid &&
+                    request.resource.data.businessId == myBusinessId() &&
+                    request.resource.data.status == 'new' &&
+                    request.resource.data.get('message', '') is string &&
+                    request.resource.data.get('message', '').size() < 5000 &&
+                    request.resource.data.keys().size() < 25;
+      allow read: if isAdmin() ||
+                  (isActiveClient() &&
+                   (resource.data.userId == request.auth.uid ||
+                    (myBusinessId() != '' && resource.data.businessId == myBusinessId())));
+      allow update, delete: if isAdmin();
+    }
+
+    // Onboarding invites hold hashed secrets; only Cloud Functions write them.
+    match /onboardingInvites/{inviteId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Admin only data.
+    match /adminNotes/{noteId} {
+      allow read, write: if isAdmin();
+    }
+    match /adminActivity/{entryId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
+    }
+    match /settings/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /failedAdminLogins/{loginId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /passwordChanges/{changeId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /twoFactorCodes/{email} {
+      allow read, write: if false;
+    }
+
+    match /accountLockouts/{email} {
+      allow read, write: if false;
+    }
+
+    match /passwordResets/{email} {
+      allow read, write: if false;
+    }
+
+    // Command Center: dedicated personal-dashboard Auth account (command.innovend.net).
+    // Kept exactly as deployed.
+    function isCommandCenterOwner() {
+      return isAuthenticated() && request.auth.uid == 'PyF60bumCbV1zm2E6AhMtcIusXE2';
+    }
+
+    match /commandCenterTodos/{itemId} {
+      allow read, write: if isCommandCenterOwner();
+    }
+
+    match /commandCenterMeta/{docId} {
+      allow read: if isCommandCenterOwner();
+      allow write: if false;
+    }
+
+    // Analytics and live viewers are written by Cloud Functions (admin SDK) only.
+    match /analytics/{entryId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
+    }
+
+    match /liveViewers/{sessionId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
     }
   }
 }

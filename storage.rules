@@ -1,0 +1,14 @@
+rules_version = '2';
+// Contract PDFs: admins upload, anyone holding the download link can view.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    match /contracts/{file} {
+      allow write: if isAdmin() && request.resource.contentType == 'application/pdf' && request.resource.size < 15 * 1024 * 1024;
+      allow read: if isAdmin();
+    }
+  }
+}

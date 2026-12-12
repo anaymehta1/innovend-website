@@ -30,23 +30,23 @@ export const AuthProvider = ({ children }) => {
       setError(null);
 
       if (firebaseUser) {
-        setUser(firebaseUser);
-
+        // Load the profile BEFORE exposing the user, so the app never sees a
+        // signed-in user with an unknown role (that used to send admins to the
+        // client dashboard on reload).
+        let profile = null;
         try {
-          // Fetch user profile from Firestore
           const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
-
           if (userDoc.exists()) {
-            setUserProfile({ uid: firebaseUser.uid, ...userDoc.data() });
+            profile = { uid: firebaseUser.uid, ...userDoc.data() };
           } else {
-            // User exists in Auth but not in Firestore (shouldn't happen in normal flow)
             console.warn('User profile not found in Firestore');
-            setUserProfile(null);
           }
         } catch (err) {
           console.error('Error fetching user profile:', err);
           setError('Failed to load user profile');
         }
+        setUserProfile(profile);
+        setUser(firebaseUser);
       } else {
         setUser(null);
         setUserProfile(null);
