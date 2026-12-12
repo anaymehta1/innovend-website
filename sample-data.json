@@ -1,0 +1,138 @@
+{
+  "description": "Sample data structures for Firestore collections",
+
+  "clientCodes": {
+    "_instructions": "Create documents in 'clientCodes' collection. Document ID should be the code itself (e.g., ABC123XYZ)",
+    "example": {
+      "code": "ABC123XYZ",
+      "firstName": "John",
+      "lastName": "Doe",
+      "email": "john.doe@example.com",
+      "phone": "5551234567",
+      "businessName": "John's Business",
+      "used": false,
+      "usedBy": null,
+      "usedAt": null,
+      "expiresAt": null,
+      "createdAt": "Timestamp.now()",
+      "createdBy": "admin-user-uid"
+    }
+  },
+
+  "users": {
+    "_instructions": "Created automatically by Cloud Function during signup. Document ID is Firebase Auth UID",
+    "clientExample": {
+      "uid": "firebase-auth-uid",
+      "email": "john.doe@example.com",
+      "firstName": "John",
+      "lastName": "Doe",
+      "phone": "5551234567",
+      "username": "johndoe",
+      "businessName": "John's Business",
+      "role": "client",
+      "clientCode": "ABC123XYZ",
+      "machineId": null,
+      "createdAt": "Timestamp.now()",
+      "updatedAt": "Timestamp.now()"
+    },
+    "adminExample": {
+      "uid": "admin-firebase-auth-uid",
+      "email": "admin@innovend.net",
+      "firstName": "Admin",
+      "lastName": "User",
+      "phone": "5551234567",
+      "username": "admin",
+      "businessName": "InnoVend LLC",
+      "role": "admin",
+      "clientCode": "ADMIN001",
+      "machineId": null,
+      "createdAt": "Timestamp.now()",
+      "updatedAt": "Timestamp.now()"
+    }
+  },
+
+  "machines": {
+    "_instructions": "Create documents for each vending machine. Document ID can be auto-generated or custom",
+    "example": {
+      "machineId": "MACHINE001",
+      "userId": "client-user-uid",
+      "businessName": "John's Business",
+      "location": {
+        "address": "123 Main Street",
+        "city": "Rockville",
+        "state": "MD",
+        "zip": "20850"
+      },
+      "machineType": "combo",
+      "installDate": "Timestamp.fromDate(new Date('2026-01-15'))",
+      "contractSignedDate": "Timestamp.fromDate(new Date('2026-01-15'))",
+      "contractEndDate": "Timestamp.fromDate(new Date('2027-01-15'))",
+      "contractPdfUrl": "https://firebasestorage.googleapis.com/v0/b/innovend-980b3.appspot.com/o/contracts%2Fcontract-001.pdf?alt=media",
+      "machinePhotoUrl": "https://firebasestorage.googleapis.com/v0/b/innovend-980b3.appspot.com/o/machines%2Fmachine-001.jpg?alt=media",
+      "status": "active",
+      "stats": {
+        "totalSales": 1234.56,
+        "totalTransactions": 450,
+        "lastRestocked": "Timestamp.now()"
+      },
+      "createdAt": "Timestamp.now()",
+      "updatedAt": "Timestamp.now()"
+    }
+  },
+
+  "transactions": {
+    "_instructions": "Optional - for tracking sales. Create documents for each transaction",
+    "example": {
+      "transactionId": "TXN-20260107-001",
+      "machineId": "MACHINE001",
+      "userId": "client-user-uid",
+      "amount": 2.50,
+      "items": [
+        {
+          "name": "Coca-Cola",
+          "quantity": 1,
+          "price": 2.50
+        }
+      ],
+      "timestamp": "Timestamp.now()",
+      "date": "2026-01-07"
+    }
+  },
+
+  "validation_rules": {
+    "clientCode": {
+      "format": "Uppercase alphanumeric, no spaces (e.g., ABC123XYZ)",
+      "uniqueness": "Must be unique across all codes",
+      "oneTimeUse": "Once used, cannot be reused"
+    },
+    "phone": {
+      "format": "10 digits, no formatting (e.g., 5551234567)",
+      "validation": "Compared as digits only during signup"
+    },
+    "email": {
+      "format": "Valid email format",
+      "validation": "Case-insensitive comparison"
+    },
+    "names": {
+      "format": "Text",
+      "validation": "Case-insensitive comparison, but must match exactly"
+    },
+    "password": {
+      "minLength": 8,
+      "requirements": "At least 1 uppercase, 1 lowercase, 1 number"
+    }
+  },
+
+  "firestore_paths": {
+    "users": "/users/{userId}",
+    "clientCodes": "/clientCodes/{code}",
+    "machines": "/machines/{machineId}",
+    "transactions": "/transactions/{transactionId}"
+  },
+
+  "storage_paths": {
+    "contracts": "/contracts/{filename}.pdf",
+    "machines": "/machines/{filename}.jpg",
+    "profiles": "/profiles/{userId}/{filename}.jpg"
+  }
+}
