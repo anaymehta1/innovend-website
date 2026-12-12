@@ -269,10 +269,15 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   if (contact.phone && contact.phone.length !== 10) throw new HttpsError('invalid-argument', 'Phone must be 10 digits.');
 
   // Refuse duplicate open invites for the same email.
-  const open = await db.collection('onboardingInvites')
-    .where('email', '==', contact.email)
-    .where('status', 'in', ['sent', 'opened', 'verified'])
-    .limit(1).get();
+  let open = { empty: true };
+  try {
+    open = await db.collection('onboardingInvites')
+      .where('email', '==', contact.email)
+      .where('status', 'in', ['sent', 'opened', 'verified'])
+      .limit(1).get();
+  } catch (e) {
+    console.warn('Duplicate invite check skipped', e.message);
+  }
   if (!open.empty) {
     throw new HttpsError('already-exists', 'There is already an open invite for this email. Use Resend on that invite instead.');
   }
