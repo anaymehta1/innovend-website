@@ -20,7 +20,7 @@ import OnboardWizard, { InviteResult } from './OnboardWizard';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
   fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
-  MACHINE_TYPES, MACHINE_STATUSES, FACILITY_LOCATIONS, BUSINESS_TYPES,
+  MACHINE_TYPES, MACHINE_STATUSES, FACILITY_LOCATIONS, BUSINESS_TYPES, MACHINE_ID_RE, nextMachineId, machineLabel,
 } from './ui';
 
 const call = (name) => httpsCallable(functions, name);
@@ -154,7 +154,7 @@ export default function AdminPortal({ onExit }) {
       if (`${b.businessName} ${b.primaryLocation?.city} ${b.primaryContact?.name}`.toLowerCase().includes(q)) out.push({ type: 'business', item: b, title: b.businessName, sub: b.primaryLocation?.city || 'Business' });
     });
     machines.items.forEach((m) => {
-      if (`${m.machineId} ${m.facilityLocation} ${m.location?.address} ${m.location?.city}`.toLowerCase().includes(q)) out.push({ type: 'machine', item: m, title: m.machineId, sub: m.facilityLocation || m.location?.address || 'Machine' });
+      if (`${m.machineId} ${m.facilityLocation} ${m.location?.address} ${m.location?.city}`.toLowerCase().includes(q)) out.push({ type: 'machine', item: m, title: machineLabel(m), sub: m.facilityLocation || m.location?.address || 'Machine' });
     });
     leads.items.forEach((r) => {
       if (`${r.businessName} ${r.firstName} ${r.lastName} ${r.email}`.toLowerCase().includes(q)) out.push({ type: 'lead', item: r, title: r.businessName || r.email, sub: 'Service request' });
@@ -604,7 +604,7 @@ function UserModal({ item, onClose, businesses, machines, users, noteFor, saveNo
           <Field label="Title"><Input value={f.title} onChange={set('title')} /></Field>
         </div>
         {live.role !== 'admin' && (
-          <Field label="Business" hint={bizMachines.length ? `Sees ${bizMachines.length} machine(s): ${bizMachines.map((m) => m.machineId).join(', ')}` : 'Their portal shows this business and its machines.'}>
+          <Field label="Business" hint={bizMachines.length ? `Sees ${bizMachines.length} machine(s): ${bizMachines.map(machineLabel).join(', ')}` : 'Their portal shows this business and its machines.'}>
             <Select value={f.businessId} onChange={set('businessId')}>
               <option value="">Not linked</option>
               {businesses.items.map((b) => <option key={b.id} value={b.id}>{b.businessName}</option>)}
@@ -642,7 +642,7 @@ function BusinessesTab({ businesses, machines, users, setEditing }) {
           { label: 'Business', get: (b) => b.businessName }, { label: 'Type', get: (b) => b.businessType }, { label: 'Status', get: (b) => b.status },
           { label: 'Contact', get: (b) => b.primaryContact?.name }, { label: 'Email', get: (b) => b.primaryContact?.email }, { label: 'Phone', get: (b) => b.primaryContact?.phone },
           { label: 'Address', get: (b) => [b.primaryLocation?.address, b.primaryLocation?.city, b.primaryLocation?.state, b.primaryLocation?.zip].filter(Boolean).join(', ') },
-          { label: 'Machines', get: (b) => machines.items.filter((m) => m.businessId === b.id).map((m) => m.machineId).join(' ') },
+          { label: 'Machines', get: (b) => machines.items.filter((m) => m.businessId === b.id).map(machineLabel).join(', ') },
         ])}><Download className="w-4 h-4" /> CSV</Button>
         <Button onClick={() => setEditing({ type: 'business', item: null })}><Plus className="w-4 h-4" /> Add business</Button>
       </SectionHeader>
@@ -749,7 +749,7 @@ function BusinessModal({ item, onClose, users, machines, noteFor, saveNote, flas
             <div className="bg-slate-800 rounded-lg p-3">
               <p className="text-xs uppercase text-gray-500 mb-2">Machines</p>
               {bizMachines.length === 0 && <p className="text-sm text-gray-500">None</p>}
-              {bizMachines.map((m) => <button key={m.id} className="block text-sm text-blue-300 hover:underline" onClick={() => setEditing({ type: 'machine', item: m })}>{m.machineId} · {m.status}</button>)}
+              {bizMachines.map((m) => <button key={m.id} className="block text-sm text-blue-300 hover:underline" onClick={() => setEditing({ type: 'machine', item: m })}>{machineLabel(m)} · {m.status}</button>)}
               <button className="text-sm text-gray-400 hover:text-white mt-2" onClick={() => setEditing({ type: 'machine', item: { __new: true, businessId: b.id } })}>+ Add machine</button>
             </div>
             <div className="bg-slate-800 rounded-lg p-3">
@@ -790,7 +790,7 @@ function MachinesTab({ machines, businesses, setEditing }) {
           {list.map((m) => (
             <Row key={m.id} onClick={() => setEditing({ type: 'machine', item: m })}>
               <div className="flex-1 min-w-0">
-                <p className="font-semibold font-mono">{m.machineId}</p>
+                <p className="font-semibold"><span className="font-mono">{m.machineId}</span>{m.facilityLocation && <span className="text-gray-300 font-normal"> ({m.facilityLocation})</span>}</p>
                 <p className="text-xs text-gray-500 truncate">{MACHINE_TYPES.find((t) => t.value === m.machineType)?.label || m.machineType} · {m.facilityLocation || m.location?.address || 'No location'}</p>
               </div>
               <div className="text-sm text-gray-300 sm:w-56 truncate">{bizName(m.businessId) || <span className="text-yellow-300">No business</span>}</div>
@@ -845,7 +845,8 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
   };
 
   const save = async () => {
-    const id = (f.machineId || '').trim() || `VM${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 900 + 100)}`;
+    const id = (f.machineId || '').trim().toUpperCase() || nextMachineId(machines.items.map((x) => x.machineId || x.id));
+    if (isNew && !MACHINE_ID_RE.test(id)) { setError('Machine IDs look like VM123: "VM" and 3 to 5 numbers. Leave it blank to get the next one.'); return; }
     if (isNew && machines.items.some((x) => x.id === id)) { setError(`Machine ID ${id} already exists.`); return; }
     if (f.facilityLocation === 'custom' && !f.facilityCustom.trim()) { setError('Type the custom spot or pick one.'); return; }
     setSaving(true); setError('');
@@ -900,10 +901,10 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
   };
 
   return (
-    <Modal title={isNew ? 'Add machine' : `Machine ${m.machineId}`} wide onClose={onClose}
+    <Modal title={isNew ? 'Add machine' : `Machine ${machineLabel(m)}`} wide onClose={onClose}
       footer={<>{!isNew && <ConfirmButton onConfirm={remove} />}<Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving} disabled={uploading}>{isNew ? 'Add machine' : 'Save changes'}</Button></>}>
       <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Machine ID" hint={isNew ? 'Leave blank to generate one.' : 'IDs cannot be changed.'}><Input value={f.machineId} onChange={set('machineId')} disabled={!isNew} className="font-mono" /></Field>
+        <Field label="Machine ID" hint={isNew ? `Leave blank for the next one (${nextMachineId(machines.items.map((x) => x.machineId || x.id))}).` : 'IDs cannot be changed.'}><Input value={f.machineId} onChange={set('machineId')} disabled={!isNew} className="font-mono" placeholder={isNew ? nextMachineId(machines.items.map((x) => x.machineId || x.id)) : ''} /></Field>
         <Field label="Status"><Select value={f.status} onChange={set('status')}>{MACHINE_STATUSES.map((s) => <option key={s} value={s}>{s.replace('-', ' ')}</option>)}</Select></Field>
         <Field label="Business" className="sm:col-span-2">
           <Select value={f.businessId} onChange={(e) => setF({ ...f, businessId: e.target.value, assignedUsers: [] })}>
@@ -924,14 +925,14 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
           </Field>
         )}
         <Field label="Type"><Select value={f.machineType} onChange={set('machineType')}>{MACHINE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select></Field>
-        <Field label="Spot in the building">
+        <Field label="Location description" hint={`Shows as ${f.machineId || 'VM123'} (${(f.facilityLocation === 'custom' ? f.facilityCustom : f.facilityLocation) || 'Entrance'})`}>
           <Select value={f.facilityLocation} onChange={set('facilityLocation')}>
             <option value="">Not set</option>
             {FACILITY_LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
             <option value="custom">Other...</option>
           </Select>
         </Field>
-        {f.facilityLocation === 'custom' && <Field label="Custom spot" className="sm:col-span-2"><Input value={f.facilityCustom} onChange={set('facilityCustom')} /></Field>}
+        {f.facilityLocation === 'custom' && <Field label="Custom location description" className="sm:col-span-2"><Input value={f.facilityCustom} onChange={set('facilityCustom')} placeholder="e.g. 2nd floor kitchen" maxLength={40} /></Field>}
         <div className="sm:col-span-2 flex justify-between items-end">
           <span className="text-sm font-medium text-gray-300">Address</span>
           {biz?.primaryLocation?.address && <button type="button" className="text-xs text-blue-300" onClick={useBizAddress}>Use business address</button>}
@@ -1055,7 +1056,7 @@ function LeadModal({ item, onClose, leads, flash, setWizard, noteFor, saveNote }
 // Inbox: client portal requests + website feedback
 // ---------------------------------------------------------------------------
 const REQ_LABELS = { restock: 'Restock', product: 'Product request', issue: 'Problem', refund: 'Refund', service: 'Service visit', billing: 'Billing', other: 'Other' };
-function InboxTab({ clientRequests, feedback, setEditing }) {
+function InboxTab({ clientRequests, feedback, setEditing, machines }) {
   const [view, setView] = useState('client');
   const [filter, setFilter] = useState('open');
   const reqs = clientRequests.items.filter((r) => filter === 'all' || (filter === 'open' ? !['resolved', 'closed'].includes(r.status) : r.status === filter)).sort(byDateDesc('createdAt'));
@@ -1080,7 +1081,7 @@ function InboxTab({ clientRequests, feedback, setEditing }) {
               <Row key={r.id} onClick={() => setEditing({ type: 'clientRequest', item: r })}>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold truncate">{r.subject || REQ_LABELS[r.type]}</p>
-                  <p className="text-xs text-gray-500 truncate">{REQ_LABELS[r.type] || r.type} · {r.businessName} · {r.userName}{r.machineId ? ` · ${r.machineId}` : ''}</p>
+                  <p className="text-xs text-gray-500 truncate">{REQ_LABELS[r.type] || r.type} · {r.businessName} · {r.userName}{r.machineId ? ` · ${machineLabel(machines.items.find((x) => x.id === r.machineId) || { machineId: r.machineId })}` : ''}</p>
                 </div>
                 <div className="text-xs text-gray-500 sm:w-24">{timeAgo(r.createdAt)}</div>
                 <div className="flex gap-2">{r.urgency === 'urgent' && <Badge color="red">urgent</Badge>}<StatusBadge status={r.status} /></div>
@@ -1109,7 +1110,7 @@ function InboxTab({ clientRequests, feedback, setEditing }) {
   );
 }
 
-function ClientRequestModal({ item, onClose, clientRequests, flash }) {
+function ClientRequestModal({ item, onClose, clientRequests, flash, machines }) {
   const r = clientRequests.items.find((x) => x.id === item.id) || item;
   const [status, setStatus] = useState(r.status || 'new');
   const [reply, setReply] = useState(r.adminReply || '');
@@ -1133,7 +1134,7 @@ function ClientRequestModal({ item, onClose, clientRequests, flash }) {
       <div className="space-y-4">
         <div className="text-sm space-y-1">
           <p><span className="text-gray-500">From: </span>{r.userName} · <a className="text-blue-300" href={`mailto:${r.userEmail}`}>{r.userEmail}</a>{r.userPhone && <> · <a className="text-blue-300" href={`tel:${r.userPhone}`}>{fmtPhone(r.userPhone)}</a></>}</p>
-          {r.machineId && <p><span className="text-gray-500">Machine: </span>{r.machineId}</p>}
+          {r.machineId && <p><span className="text-gray-500">Machine: </span>{machineLabel(machines.items.find((x) => x.id === r.machineId) || { machineId: r.machineId })}</p>}
           {r.urgency && <p><span className="text-gray-500">Urgency: </span>{r.urgency}</p>}
           {r.preferredTime && <p><span className="text-gray-500">Best time: </span>{r.preferredTime}</p>}
         </div>

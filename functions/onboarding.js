@@ -166,6 +166,22 @@ async function logActivity(type, summary, data = {}) {
   }
 }
 
+// Machine IDs: "VM" + 3 digits (VM101), growing to 4 or 5 digits only after VM999.
+const MACHINE_ID_RE = /^VM\d{3,5}$/;
+async function nextMachineId() {
+  const snap = await db.collection('machines').select().get();
+  const nums = snap.docs.map((d) => /^VM(\d{3,5})$/.exec(d.id)).filter(Boolean).map((x) => Number(x[1]));
+  return `VM${String(Math.max(100, ...nums) + 1).padStart(3, '0')}`;
+}
+async function machineLabelById(id) {
+  if (!id) return '';
+  try {
+    const d = await db.collection('machines').doc(id).get();
+    const loc = d.exists ? d.data().facilityLocation : '';
+    return loc ? `${id} (${loc})` : id;
+  } catch (e) { return id; }
+}
+
 function inviteLink(inviteId, token) {
   return `${SITE_URL}/welcome?invite=${encodeURIComponent(`${inviteId}.${token}`)}`;
 }
@@ -198,12 +214,14 @@ async function loadInviteByParam(param) {
   if (invite.status === 'revoked') throw new HttpsError('permission-denied', 'This invite was cancelled. Please contact InnoVend for a new one.');
   if (invite.status === 'locked') throw new HttpsError('permission-denied', 'This invite is locked after too many wrong codes. Please contact InnoVend for a new one.');
   if (invite.expiresAt && invite.expiresAt.toDate() < new Date()) {
-    throw new HttpsError('deadline-exceeded', 'This invite has expired. Please contact InnoVend and we will send a new one.');
+    throw new HttpsError('deadline-exceeded', 'This invite link has expired. Tap "Email me a new link" and we will send a fresh one to the email address on your invite.');
   }
   return { ref, invite, inviteId };
 }
 
-const LINK_USED_MSG = 'This one time link was already opened. For your security each link works only once, so if you left the page you need a new one. Please ask InnoVend to resend your invite.';
+const LINK_USED_MSG = 'This one time link was already used. For your security each link works only once. Tap "Email me a new link" below and we will send a fresh one to the email address on your invite.';
+const MAX_LINK_REQUESTS = 3;
+const LINK_REQUEST_GAP_MS = 60 * 1000;
 
 /** The link is one time: it only works while the invite is still unopened. */
 function requireUnopened(invite) {
@@ -215,7 +233,7 @@ function requireSession(invite, sessionToken) {
   const ok = invite.sessionHash && safeEqual(sha256(String(sessionToken || '')), invite.sessionHash);
   if (!ok) throw new HttpsError('failed-precondition', LINK_USED_MSG);
   if (invite.sessionExpiresAt && invite.sessionExpiresAt.toDate() < new Date()) {
-    throw new HttpsError('deadline-exceeded', 'This setup took too long and timed out for your security. Please ask InnoVend to resend your invite.');
+    throw new HttpsError('deadline-exceeded', 'This setup took too long and timed out for your security. Tap "Email me a new link" to start again.');
   }
 }
 
@@ -378,10 +396,12 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   // Optional machine.
   if (data.machine && data.machine.add) {
     const m = data.machine;
-    const machineId = clean(m.machineId, 40) || `VM${Date.now().toString().slice(-6)}${crypto.randomInt(100, 999)}`;
+    const wanted = clean(m.machineId, 10).toUpperCase();
+    if (wanted && !MACHINE_ID_RE.test(wanted)) throw new HttpsError('invalid-argument', 'Machine IDs look like VM123: "VM" and 3 to 5 numbers.');
+    const machineId = wanted || await nextMachineId();
     const existing = await db.collection('machines').doc(machineId).get();
     if (existing.exists) throw new HttpsError('already-exists', `Machine ID ${machineId} already exists.`);
-    await db.collection('machines').doc(machineId).set({
+    await db.collection('machines').doc(machineId).create({
       machineId,
       businessId,
       assignedUsers: [],
@@ -565,6 +585,68 @@ exports.sendClientPasswordSetup = withEmail.https.onCall(async (data, context) =
 // Public: client accepts the invite
 // ---------------------------------------------------------------------------
 
+/**
+ * Self serve: someone holding a used or expired link can ask for a fresh one.
+ * The new link only ever goes to the email on the invite, the old link and any open
+ * session die at once, admins are alerted, and the answer never reveals invite details.
+ */
+exports.requestNewOnboardingLink = withEmail.https.onCall(async (data) => {
+  const generic = { success: true, message: 'If this invite can be restarted, a new one time link is on its way to the email address on the invite. It can take a minute. Check spam too.' };
+  let inviteId; let token;
+  try { ({ inviteId, token } = parseInviteParam(data.invite)); } catch { return generic; }
+  if (!/^[A-Za-z0-9]{10,40}$/.test(inviteId)) return generic;
+  const ref = db.collection('onboardingInvites').doc(inviteId);
+  const newToken = crypto.randomBytes(24).toString('base64url');
+  let invite = null;
+  let refusal = '';
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return;
+    const inv = snap.data();
+    // Only the holder of the latest link (used or not) may restart it.
+    if (!inv.tokenHash || !safeEqual(sha256(token), inv.tokenHash)) return;
+    if (['completed', 'completing', 'revoked', 'locked'].includes(inv.status)) { refusal = inv.status; return; }
+    const count = inv.linkRequests || 0;
+    const last = inv.lastLinkRequestAt ? inv.lastLinkRequestAt.toMillis() : 0;
+    if (count >= MAX_LINK_REQUESTS) { refusal = 'limit'; return; }
+    if (Date.now() - last < LINK_REQUEST_GAP_MS) { refusal = 'wait'; return; }
+    tx.update(ref, {
+      tokenHash: sha256(newToken),
+      status: 'sent',
+      sessionHash: '',
+      codeHash: '',
+      codeExpiresAt: null,
+      sessionExpiresAt: null,
+      codeSends: 0,
+      codeAttempts: 0,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + INVITE_TTL_DAYS * 86400000)),
+      linkRequests: count + 1,
+      lastLinkRequestAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    invite = inv;
+  });
+  if (refusal === 'wait') throw new HttpsError('resource-exhausted', 'Please wait a minute before asking for another link.');
+  if (refusal === 'limit') throw new HttpsError('resource-exhausted', 'This invite has asked for a new link too many times. Please contact InnoVend at hello@innovend.net.');
+  if (!invite) return generic;
+
+  const link = inviteLink(inviteId, newToken);
+  const fresh = { ...invite, linkDelivery: 'email' };
+  try {
+    await sendEmail(invite.email, 'Your new InnoVend setup link', inviteEmailHtml(fresh, link));
+  } catch (e) {
+    console.error('New link email failed', e);
+  }
+  await logActivity('invite_link_requested', `${invite.email} asked for a new one time link (${(invite.linkRequests || 0) + 1} of ${MAX_LINK_REQUESTS})`, { inviteId });
+  notifyAdmins(`Invite restarted: ${invite.firstName} ${invite.lastName} - InnoVend`, 'Someone asked for a new setup link', [
+    ['Person', `${invite.firstName} ${invite.lastName}`],
+    ['Email', invite.email],
+    ['Invited as', invite.kind === 'admin' ? 'Admin' : `Client at ${invite.businessName}`],
+    ['Request', `${(invite.linkRequests || 0) + 1} of ${MAX_LINK_REQUESTS}`],
+  ], '<p>The new link went only to the email above. If this was not them, cancel the invite in the Onboarding tab.</p>').catch(() => {});
+  return generic;
+});
+
 /** Preview only. Safe for link scanners: it changes nothing. */
 exports.getOnboardingInvite = functions.https.onCall(async (data) => {
   const { invite } = await loadInviteByParam(data.invite);
@@ -627,7 +709,7 @@ exports.resendOnboardingCode = withEmail.https.onCall(async (data) => {
   requireSession(invite, data.sessionToken);
   if (invite.status !== 'opened') throw new HttpsError('failed-precondition', 'Your code was already accepted.');
   if ((invite.codeSends || 0) >= MAX_CODE_SENDS) {
-    throw new HttpsError('resource-exhausted', 'No more new codes for this link. Please check your spam folder, or ask InnoVend to resend your invite.');
+    throw new HttpsError('resource-exhausted', 'No more new codes for this link. Check your spam folder, or leave this page and tap "Email me a new link" to start again.');
   }
   const code = makeEmailCode();
   await ref.update({
@@ -666,8 +748,8 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
   const isAdminInvite = invite.kind === 'admin';
 
   const password = String(data.password || '');
-  if (password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-    throw new HttpsError('invalid-argument', 'Password must be at least 10 characters and include a letter and a number.');
+  if (password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    throw new HttpsError('invalid-argument', 'Password must be at least 10 characters and include a letter, a number and a special character (like ! @ # $).');
   }
   if (data.acceptTerms !== true) throw new HttpsError('invalid-argument', 'Please accept the terms to continue.');
 
@@ -790,7 +872,7 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
       ['Business', invite.businessName],
       ['Email', invite.email],
       ['Phone', formatPhone(phone)],
-      ['Machines', (invite.machineIds || []).join(', ') || 'None linked yet'],
+      ['Machines', (await Promise.all((invite.machineIds || []).map(machineLabelById))).join(', ') || 'None linked yet'],
     ]),
   ]);
 
@@ -815,13 +897,14 @@ exports.onNewClientRequest = withEmail.firestore
   .document('clientRequests/{requestId}')
   .onCreate(async (snap, context) => {
     const r = snap.data();
+    const machineText = await machineLabelById(r.machineId);
     const typeLabel = REQUEST_TYPES[r.type] || 'Request';
     try {
       await notifyAdmins(`${r.urgency === 'urgent' ? 'URGENT ' : ''}${typeLabel}: ${r.businessName || 'client'} - InnoVend`, `New client portal request: ${typeLabel}`, [
         ['Business', r.businessName],
         ['From', `${r.userName || ''} (${r.userEmail || ''})`],
         ['Phone', formatPhone(r.userPhone)],
-        ['Machine', r.machineId],
+        ['Machine', machineText],
         ['Urgency', r.urgency],
         ['Subject', r.subject],
         ['Details', r.message],
@@ -833,7 +916,7 @@ exports.onNewClientRequest = withEmail.firestore
       if (isEmail(r.userEmail)) {
         await sendEmail(r.userEmail, `We got your request: ${typeLabel}`, layout('Request received', `
           <p>Hi ${esc(r.userName || '')},</p>
-          <p>Thanks, we received your <b>${esc(typeLabel.toLowerCase())}</b>${r.machineId ? ` for machine <b>${esc(r.machineId)}</b>` : ''}. We usually respond within 1 business day${r.urgency === 'urgent' ? ', and urgent issues the same day' : ''}.</p>
+          <p>Thanks, we received your <b>${esc(typeLabel.toLowerCase())}</b>${machineText ? ` for machine <b>${esc(machineText)}</b>` : ''}. We usually respond within 1 business day${r.urgency === 'urgent' ? ', and urgent issues the same day' : ''}.</p>
           ${rows([['Subject', r.subject], ['Details', r.message]])}
           <p>You can track it in your client portal.</p>`, { url: SITE_URL, label: 'Open my portal' }));
       }

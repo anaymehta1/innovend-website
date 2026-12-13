@@ -5,7 +5,7 @@ import { functions } from '../services/firebase';
 import { CheckCircle2, Copy, MessageSquare, Mail, ShieldCheck, ChevronLeft, ChevronRight, Link as LinkIcon, AlertTriangle, Building2, Users, Shield } from 'lucide-react';
 import {
   Modal, Field, Input, Select, Textarea, Button, ErrorNote, SuccessNote, copyText, friendlyError, fmtPhone,
-  MACHINE_TYPES, FACILITY_LOCATIONS, BUSINESS_TYPES, cx,
+  MACHINE_TYPES, FACILITY_LOCATIONS, BUSINESS_TYPES, cx, MACHINE_ID_RE,
 } from './ui';
 
 const KINDS = [
@@ -143,6 +143,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
       if (f.businessMode === 'new' && !f.businessName.trim()) return 'Enter the business name.';
       if (f.businessMode === 'new' && f.zip && !/^\d{5}$/.test(f.zip)) return 'ZIP must be 5 digits.';
     }
+    if (cur === 'Machine' && f.addMachine && f.machineId && !MACHINE_ID_RE.test(f.machineId)) return 'Machine IDs look like VM123: "VM" and 3 to 5 numbers. Or leave it blank.';
     if (cur === 'Machine' && f.addMachine && f.facilityLocation === 'custom' && !f.facilityCustom.trim()) return 'Type the custom spot, or pick one from the list.';
     return null;
   };
@@ -307,19 +308,19 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
                     </Select>
                   </Field>
                 </div>
-                <Field label="Spot in the building">
+                <Field label="Location description" hint={`Shows as ${f.machineId || 'VM123'} (${(f.facilityLocation === 'custom' ? f.facilityCustom : f.facilityLocation) || 'Entrance'}) everywhere.`}>
                   <Select value={f.facilityLocation} onChange={set('facilityLocation')}>
                     <option value="">Not decided yet</option>
                     {FACILITY_LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
                     <option value="custom">Other...</option>
                   </Select>
                 </Field>
-                {f.facilityLocation === 'custom' && <Input value={f.facilityCustom} onChange={set('facilityCustom')} placeholder="e.g. 2nd floor kitchen" />}
+                {f.facilityLocation === 'custom' && <Input value={f.facilityCustom} onChange={set('facilityCustom')} placeholder="e.g. 2nd floor kitchen" maxLength={40} />}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Install date"><Input type="date" value={f.installDate} onChange={set('installDate')} /></Field>
                   <Field label="Contract end"><Input type="date" value={f.contractEndDate} onChange={set('contractEndDate')} /></Field>
                 </div>
-                <Field label="Machine ID" hint="Leave blank to generate one (VM...)."><Input value={f.machineId} onChange={set('machineId')} /></Field>
+                <Field label="Machine ID" hint="Leave blank and the next number is given automatically (like VM123)."><Input value={f.machineId} onChange={(e) => setF({ ...f, machineId: e.target.value.toUpperCase().replace(/\s/g, '') })} className="font-mono" placeholder="Automatic" /></Field>
                 <p className="text-xs text-gray-500">Address: {f.businessMode === 'existing' ? 'uses the business address on file' : 'uses the business address from the last step'}.</p>
               </>
             )}

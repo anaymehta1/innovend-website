@@ -225,3 +225,31 @@ export const BUSINESS_TYPES = [
   { value: 'warehouse', label: 'Warehouse / industrial' },
   { value: 'other', label: 'Other' },
 ];
+
+// One password rule for every set/reset flow (the server checks the same thing).
+export const passwordRules = (pw = '') => [
+  { ok: pw.length >= 10, label: 'At least 10 characters' },
+  { ok: /[A-Za-z]/.test(pw), label: 'A letter' },
+  { ok: /\d/.test(pw), label: 'A number' },
+  { ok: /[^A-Za-z0-9]/.test(pw), label: 'A special character (! @ # $ ...)' },
+];
+export const isStrongPassword = (pw) => passwordRules(pw).every((r) => r.ok);
+export const PASSWORD_RULE_TEXT = 'Use at least 10 characters with a letter, a number and a special character (like ! @ # $).';
+
+export function PasswordChecklist({ password }) {
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs" data-testid="password-checklist">
+      {passwordRules(password).map((c) => <span key={c.label} className={c.ok ? 'text-green-400' : 'text-gray-500'}>{c.ok ? '✓' : '○'} {c.label}</span>)}
+    </div>
+  );
+}
+
+// Machine IDs: "VM" + 3 digits (VM101). Grows to 4 or 5 digits only after VM999.
+export const MACHINE_ID_RE = /^VM\d{3,5}$/;
+export const nextMachineId = (ids = []) => {
+  const nums = ids.map((id) => /^VM(\d{3,5})$/.exec(id || '')).filter(Boolean).map((m) => Number(m[1]));
+  const n = Math.max(100, ...nums) + 1;
+  return `VM${String(n).padStart(3, '0')}`;
+};
+// "VM123 (Entrance)" everywhere a machine is named.
+export const machineLabel = (m) => (m ? `${m.machineId || m.id}${m.facilityLocation ? ` (${m.facilityLocation})` : ''}` : '');

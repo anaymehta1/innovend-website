@@ -3,6 +3,10 @@ const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
 const { escapeHtml, brandedEmail, codeBox, noticeBox, buildAdmin2FAEmail } = require('./emailTemplates');
 
+// One password rule for every set/reset flow (mirrored in src/portal/ui.jsx passwordRules).
+const isStrongPassword = (p) => typeof p === 'string' && p.length >= 10 && /[A-Za-z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9]/.test(p);
+const PASSWORD_RULE_MSG = 'Password must be at least 10 characters and include a letter, a number and a special character (like ! @ # $).';
+
 admin.initializeApp();
 
 const db = admin.firestore();
@@ -145,6 +149,9 @@ exports.validateAndCreateAccount = functions.https.onCall(async (data, context) 
         'invalid-argument',
         'Missing required fields'
       );
+    }
+    if (!isStrongPassword(password)) {
+      throw new functions.https.HttpsError('invalid-argument', PASSWORD_RULE_MSG);
     }
 
     // Normalize inputs for comparison
@@ -880,6 +887,9 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
 
     if (!email || !resetCode || !newPassword) {
       throw new functions.https.HttpsError('invalid-argument', 'Email, code, and new password are required');
+    }
+    if (!isStrongPassword(newPassword)) {
+      throw new functions.https.HttpsError('invalid-argument', PASSWORD_RULE_MSG);
     }
 
     const normalizedEmail = email.toLowerCase();

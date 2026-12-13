@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   Modal, Field, Input, Select, Textarea, Button, Card, Empty, ErrorNote, SuccessNote, StatusBadge, Badge,
   fmtDate, timeAgo, toDate, fmtPhone, friendlyError, MACHINE_TYPES, cx,
+  isStrongPassword, PasswordChecklist, PASSWORD_RULE_TEXT, machineLabel,
 } from './ui';
 
 const CONTACT_EMAIL = 'hello@innovend.net';
@@ -156,7 +157,7 @@ export default function ClientPortal({ onExit }) {
                 <div className="flex justify-between gap-3">
                   <div>
                     <p className="font-semibold">{r.subject || REQUEST_TYPES.find((t) => t.id === r.type)?.short}</p>
-                    <p className="text-xs text-gray-500">{REQUEST_TYPES.find((t) => t.id === r.type)?.short}{r.machineId ? ` · ${r.machineId}` : ''} · {r.createdAt ? timeAgo(r.createdAt) : 'just now'}</p>
+                    <p className="text-xs text-gray-500">{REQUEST_TYPES.find((t) => t.id === r.type)?.short}{r.machineId ? ` · ${machineLabel(machines.find((x) => x.machineId === r.machineId) || { machineId: r.machineId })}` : ''} · {r.createdAt ? timeAgo(r.createdAt) : 'just now'}</p>
                   </div>
                   <StatusBadge status={r.status} />
                 </div>
@@ -207,7 +208,7 @@ function MachineCard({ m, onRequest }) {
     <Card className="p-5">
       <div className="flex justify-between items-start gap-3 mb-3">
         <div>
-          <p className="text-xs text-gray-500 font-mono">{m.machineId}</p>
+          <p className="text-xs text-gray-500"><span className="font-mono">{m.machineId}</span>{m.facilityLocation ? ` (${m.facilityLocation})` : ''}</p>
           <p className="text-lg font-bold">{type}</p>
         </div>
         <StatusBadge status={m.status === 'pending-install' ? 'pending-install' : m.status} />
@@ -286,7 +287,7 @@ function RequestModal({ initial, machines, profile, businessName, onClose, onSen
           <Field label="Machine">
             <Select value={f.machineId} onChange={(e) => setF({ ...f, machineId: e.target.value })}>
               <option value="">Not about a specific machine</option>
-              {machines.map((m) => <option key={m.id} value={m.machineId}>{m.machineId}{m.facilityLocation ? ` (${m.facilityLocation})` : ''}</option>)}
+              {machines.map((m) => <option key={m.id} value={m.machineId}>{machineLabel(m)}</option>)}
             </Select>
           </Field>
         )}
@@ -328,7 +329,7 @@ function ProfileModal({ profile, onClose, onSaved }) {
   };
   const changePassword = async () => {
     setPwError(''); setPwOk('');
-    if (pw.next.length < 10 || !/[A-Za-z]/.test(pw.next) || !/\d/.test(pw.next)) { setPwError('Use at least 10 characters with a letter and a number.'); return; }
+    if (!isStrongPassword(pw.next)) { setPwError(PASSWORD_RULE_TEXT); return; }
     if (pw.next !== pw.confirm) { setPwError('New passwords do not match.'); return; }
     try {
       const cred = EmailAuthProvider.credential(auth.currentUser.email, pw.current);
@@ -357,6 +358,7 @@ function ProfileModal({ profile, onClose, onSaved }) {
           <p className="font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4" /> Change password</p>
           <Input type="password" placeholder="Current password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
           <Input type="password" placeholder="New password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
+          {pw.next && <PasswordChecklist password={pw.next} />}
           <Input type="password" placeholder="Confirm new password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
           <Button variant="secondary" onClick={changePassword} disabled={!pw.current || !pw.next}>Change password</Button>
           <ErrorNote>{pwError}</ErrorNote>

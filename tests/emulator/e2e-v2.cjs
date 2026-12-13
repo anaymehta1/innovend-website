@@ -85,6 +85,14 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   await p.fill('input[name=new-password]', 'DadPassword2026');
   await p.fill('input[name=confirm-password]', 'DadPassword2026');
   await p.check('input[name=terms]');
+  await p.click('button:has-text("Create my admin account")');
+  await p.waitForSelector('text=Please meet every password rule', { timeout: 5000 });
+  log('password without special character rejected');
+  // server enforces it too
+  const srv = await p.evaluate(async () => { const r = await fetch('http://127.0.0.1:5001/demo-innovend/us-central1/resetPasswordWithCode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: { email: 'x@y.test', resetCode: '123456', newPassword: 'NoSpecial2026' } }) }); return r.json(); });
+  log('server rejects weak reset password:', srv.error && srv.error.message);
+  await p.fill('input[name=new-password]', 'DadPassword2026!');
+  await p.fill('input[name=confirm-password]', 'DadPassword2026!');
   await p.screenshot({ path: `${shots}/07-password.png`, fullPage: true });
   await p.click('button:has-text("Create my admin account")');
   await p.waitForSelector('[data-testid=open-admin]', { timeout: 20000 });
@@ -120,20 +128,40 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   cp.on('dialog', (d) => d.accept());
   await cp.reload(); await cp.waitForSelector('text=could not open this invite', { timeout: 15000 });
   log('leaving mid setup -> must restart:', (await cp.textContent('[data-testid=welcome-page] p.text-gray-400')).trim().slice(0, 60));
-  // admin resends, client completes
+  // self serve: email me a new link (goes only to the email on file)
+  const before = emails().length;
+  await cp.click('[data-testid=new-link]');
+  await cp.waitForSelector('[data-testid=new-link-msg]', { timeout: 15000 });
+  await cp.waitForTimeout(1500);
+  const newMail = emails().slice(before).find((e) => /new InnoVend setup link/.test(e.subject));
+  log('new link emailed to', newMail && newMail.to.join(','), '| admin alerted:', emails().slice(before).some((e) => /Invite restarted/.test(e.subject)));
+  const link3 = newMail.html.match(/href="(https:\/\/innovend\.net\/welcome\?invite=[^"]+)"/)[1].replace(/&amp;/g, '&');
+  // old link now dead even for new-link requests (generic answer, no email)
+  const b2 = emails().length;
+  const old = await cp.evaluate(async (param) => { const r = await fetch('http://127.0.0.1:5001/demo-innovend/us-central1/requestNewOnboardingLink', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: { invite: param } }) }); return r.json(); }, decodeURIComponent(clink.split('invite=')[1]));
+  await cp.waitForTimeout(1000);
+  log('old link request -> generic answer, no email:', !!old.result?.success, emails().length === b2);
+  // too fast second request is throttled
+  await cp.goto(link3.replace('https://innovend.net', BASE));
+  await cp.click('[data-testid=start-setup]', { timeout: 15000 });
+  await cp.waitForSelector('[data-testid=code-popup]'); await cp.reload();
+  await cp.click('[data-testid=new-link]', { timeout: 15000 });
+  await cp.waitForSelector('[data-testid=new-link-msg]', { timeout: 15000 });
+  log('second request within a minute:', (await cp.textContent('[data-testid=new-link-msg]')).trim().slice(0, 50));
+  // admin resend still works
   await page.selectOption('select[aria-label=Section]', 'onboarding');
   await page.waitForSelector('text=They opened the link', { timeout: 10000 });
   log('admin sees opened-not-finished hint');
   await page.locator('div.p-4:has-text("Sam Staff") button:has-text("Resend")').click();
   await page.waitForSelector('[data-testid=invite-link]', { timeout: 15000 });
-  const link3 = (await page.textContent('[data-testid=invite-link]')).trim();
+  const link4 = (await page.textContent('[data-testid=invite-link]')).trim();
   await page.click('button:has-text("Done")');
-  await cp.goto(link3.replace('https://innovend.net', BASE));
+  await cp.goto(link4.replace('https://innovend.net', BASE));
   await cp.click('[data-testid=start-setup]', { timeout: 15000 });
   await cp.waitForSelector('[data-testid=code-popup]'); await cp.waitForTimeout(800);
   await cp.fill('input[name=accessCode]', lastCode('sam@rainbow.test')); await cp.click('button:has-text("Continue")');
   await cp.waitForSelector('text=Code confirmed', { timeout: 15000 });
-  await cp.fill('input[name=new-password]', 'SamPassword2026'); await cp.fill('input[name=confirm-password]', 'SamPassword2026');
+  await cp.fill('input[name=new-password]', 'SamPassword2026!'); await cp.fill('input[name=confirm-password]', 'SamPassword2026!');
   await cp.check('input[name=terms]'); await cp.click('button:has-text("Create my portal")');
   await cp.click('[data-testid=open-portal]', { timeout: 20000 });
   await cp.waitForSelector('[data-testid=client-portal]', { timeout: 15000 }); await cp.waitForTimeout(1500);

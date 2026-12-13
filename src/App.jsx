@@ -15,6 +15,7 @@ const ClientPortal = React.lazy(() => import('./portal/ClientPortal'));
 const WelcomePage = React.lazy(() => import('./portal/WelcomePage'));
 const PortalLoading = () => <div className="min-h-screen pt-32 text-center text-gray-400">Loading...</div>;
 import { trackPageView, updatePresence, stopPresence, describeSection } from './services/analytics';
+import { isStrongPassword, PasswordChecklist, PASSWORD_RULE_TEXT } from './portal/ui';
 
 const InnoVendWebsite = () => {
   // Turnstile Site Key
@@ -362,18 +363,7 @@ const InnoVendWebsite = () => {
     }
   };
 
-  // Check if user should see What's New modal
-  useEffect(() => {
-    const currentVersion = '1.3.0';
-    const lastSeenVersion = localStorage.getItem('lastSeenVersion');
-
-    // Show modal if user hasn't seen this version yet
-    // Never on the invite setup page: it would cover the activation code popup.
-    if (lastSeenVersion !== currentVersion && window.location.pathname !== '/welcome') {
-      // Delay slightly so it doesn't pop up immediately on page load
-      setTimeout(() => setShowWhatsNew(true), 1500);
-    }
-  }, []);
+  // (The automatic "What's New" popup was removed: visitors should land straight on the site.)
 
   // Scroll animation effect
   useEffect(() => {
@@ -2100,12 +2090,7 @@ const InnoVendWebsite = () => {
       return digitsOnly.length === 10;
     };
 
-    const validatePassword = (password) => {
-      return password.length >= 8 &&
-             /[A-Z]/.test(password) &&
-             /[a-z]/.test(password) &&
-             /[0-9]/.test(password);
-    };
+    const validatePassword = (password) => isStrongPassword(password);
 
     const handlePhoneChange = (value) => {
       const digitsOnly = value.replace(/\D/g, '').slice(0, 10);
@@ -2131,7 +2116,7 @@ const InnoVendWebsite = () => {
       if (!signupData.password) {
         errors.password = 'Password is required';
       } else if (!validatePassword(signupData.password)) {
-        errors.password = 'Password must be at least 8 characters with uppercase, lowercase, and number';
+        errors.password = PASSWORD_RULE_TEXT;
       }
       if (!signupData.confirmPassword) {
         errors.confirmPassword = 'Please confirm your password';
@@ -2343,9 +2328,7 @@ const InnoVendWebsite = () => {
                 }`}
                 placeholder="••••••••"
               />
-              <p className="text-xs text-gray-400 mt-1">
-                Must be at least 8 characters with uppercase, lowercase, and number
-              </p>
+              <PasswordChecklist password={signupData.password} />
               <PasswordStrengthIndicator password={signupData.password} />
               {validationErrors.password && (
                 <p className="text-xs text-red-400 mt-1">{validationErrors.password}</p>
@@ -2741,7 +2724,7 @@ const InnoVendWebsite = () => {
     const [turnstileToken, setTurnstileToken] = useState('');
 
     const canRequestReset = email && validateEmail(email) && turnstileToken;
-    const canResetPassword = resetCode.length === 6 && newPassword.length >= 8 && newPassword === confirmPassword;
+    const canResetPassword = resetCode.length === 6 && isStrongPassword(newPassword) && newPassword === confirmPassword;
 
     const handleRequestReset = async () => {
       setError('');
@@ -2896,8 +2879,9 @@ const InnoVendWebsite = () => {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="w-full px-4 py-3 bg-slate-800 border border-gray-700 rounded-lg focus:outline-none focus:border-blue-500"
-                    placeholder="At least 8 characters"
+                    placeholder="New password"
                   />
+                  <PasswordChecklist password={newPassword} />
                 </div>
 
                 <div>

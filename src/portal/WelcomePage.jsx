@@ -8,17 +8,14 @@ import { httpsCallable } from 'firebase/functions';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { ShieldCheck, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff, Mail } from 'lucide-react';
 import { auth, functions } from '../services/firebase';
-import { Field, Input, Button, ErrorNote, Card, friendlyError, fmtPhone, cx } from './ui';
+import { Field, Input, Button, ErrorNote, Card, friendlyError, fmtPhone, cx, isStrongPassword, PasswordChecklist } from './ui';
 
 const call = (name) => httpsCallable(functions, name);
 
-const passwordChecks = (pw) => [
-  { ok: pw.length >= 10, label: 'At least 10 characters' },
-  { ok: /[A-Za-z]/.test(pw), label: 'A letter' },
-  { ok: /\d/.test(pw), label: 'A number' },
-];
 
-const FATAL = /locked|expired|cancelled|not valid|already opened|works only once|timed out|already used|new invite|resend your invite/i;
+const FATAL = /locked|expired|cancelled|not valid|already opened|works only once|timed out|already used|new invite|resend your invite|new link/i;
+// Errors where the person can safely restart with a fresh link sent to the email on the invite.
+const RESTARTABLE = /already used|works only once|timed out|expired|new link/i;
 
 export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPrivacy }) {
   const [stage, setStage] = useState('loading'); // loading | intro | code | details | done | error
@@ -35,6 +32,7 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [linkMsg, setLinkMsg] = useState('');
 
   const isAdmin = (details?.kind || session?.kind || invite?.kind) === 'admin';
   const inProgress = stage === 'code' || stage === 'details';
@@ -61,6 +59,14 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
     if (FATAL.test(msg)) { setFatal(msg); setStage('error'); return true; }
     setError(msg);
     return false;
+  };
+
+  const requestNewLink = async () => {
+    setBusy(true); setLinkMsg('');
+    try {
+      const r = await call('requestNewOnboardingLink')({ invite: inviteParam });
+      setLinkMsg(r.data.message);
+    } catch (err) { setLinkMsg(friendlyError(err)); } finally { setBusy(false); }
   };
 
   const start = async () => {
@@ -95,7 +101,7 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
   const finish = async (e) => {
     e?.preventDefault();
     setError('');
-    if (passwordChecks(pw).some((c) => !c.ok)) { setError('Please choose a stronger password.'); return; }
+    if (!isStrongPassword(pw)) { setError('Please meet every password rule below the box.'); return; }
     if (pw !== pw2) { setError('The passwords do not match.'); return; }
     if (!terms) { setError('Please accept the terms to continue.'); return; }
     setBusy(true);
@@ -126,7 +132,7 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
   const StayWarning = () => (
     <div className="flex gap-3 p-3 bg-yellow-500/10 border border-yellow-400/40 rounded-lg text-sm text-yellow-100" data-testid="stay-warning">
       <AlertTriangle className="w-5 h-5 text-yellow-300 flex-shrink-0" />
-      <p><b>Stay on this page.</b> Do not close, refresh or leave it until you finish. For your security this link works only once, so leaving means you will need a new invite and have to start over.</p>
+      <p><b>Stay on this page.</b> You can switch to your email app to get the code, but do not close, refresh or leave this page until you finish. Your link has now been used, so leaving means requesting a new link and starting over.</p>
     </div>
   );
 
@@ -138,7 +144,12 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
         <AlertTriangle className="w-12 h-12 text-yellow-300 mx-auto mb-3" />
         <h1 className="text-xl font-bold mb-2">We could not open this invite</h1>
         <p className="text-gray-400 text-sm">{fatal}</p>
-        <Button className="mt-5" variant="secondary" onClick={() => onDone && onDone('home')}>Go to innovend.net</Button>
+        {inviteParam && RESTARTABLE.test(fatal) && !/cancelled|locked/i.test(fatal) && (
+          linkMsg
+            ? <p className="mt-5 text-sm text-green-300" data-testid="new-link-msg">{linkMsg}</p>
+            : <Button className="mt-5 w-full" onClick={requestNewLink} loading={busy} data-testid="new-link"><Mail className="w-4 h-4" /> Email me a new link</Button>
+        )}
+        <Button className="mt-3" variant="secondary" onClick={() => onDone && onDone('home')}>Go to innovend.net</Button>
       </div>,
     );
   }
@@ -179,7 +190,7 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
           </div>
           <div className="flex gap-3 p-3 bg-blue-500/10 border border-blue-400/30 rounded-lg text-sm">
             <ShieldCheck className="w-5 h-5 text-blue-300 flex-shrink-0" />
-            <p>When you tap <b>Start setup</b>, we email a 6 digit activation code to <b>{invite.emailMasked}</b>. Have your email open, and finish on this page without leaving it.</p>
+            <p>This is a one time link. Tapping <b>Start setup</b> uses it up and emails a 6 digit activation code to <b>{invite.emailMasked}</b>. Finish on this page without leaving it.</p>
           </div>
           <ErrorNote>{stage === 'intro' ? error : ''}</ErrorNote>
           <Button className="w-full" onClick={start} loading={busy && stage === 'intro'} data-testid="start-setup"><Mail className="w-4 h-4" /> Start setup and email my code</Button>
@@ -226,9 +237,7 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
               <Input type={showPw ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" name="new-password" />
               <button type="button" className="absolute right-3 top-3 text-gray-400" onClick={() => setShowPw(!showPw)} aria-label="Show password">{showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
             </div>
-            <div className="flex flex-wrap gap-3 mt-2 text-xs">
-              {passwordChecks(pw).map((c) => <span key={c.label} className={c.ok ? 'text-green-400' : 'text-gray-500'}>{c.ok ? '✓' : '○'} {c.label}</span>)}
-            </div>
+            <PasswordChecklist password={pw} />
           </Field>
           <Field label="Confirm password"><Input type={showPw ? 'text' : 'password'} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" name="confirm-password" /></Field>
           <label className="flex gap-3 text-sm items-start">
