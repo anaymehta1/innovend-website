@@ -1,8 +1,12 @@
-// Public page a new client lands on from their invite email: /welcome?invite=...
+// Public page a new client or admin lands on from their one time link: /welcome?invite=...
+//
+// Flow: preview (changes nothing, safe for link scanners) -> "Start setup" burns the link and emails a
+// 6 digit activation code -> popup asks for the code and warns not to leave -> set password -> done.
+// The session token lives only in memory, so leaving or refreshing the page ends the setup for good.
 import React, { useEffect, useState } from 'react';
 import { httpsCallable } from 'firebase/functions';
 import { signInWithEmailAndPassword } from 'firebase/auth';
-import { ShieldCheck, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff } from 'lucide-react';
+import { ShieldCheck, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff, Mail } from 'lucide-react';
 import { auth, functions } from '../services/firebase';
 import { Field, Input, Button, ErrorNote, Card, friendlyError, fmtPhone, cx } from './ui';
 
@@ -14,9 +18,12 @@ const passwordChecks = (pw) => [
   { ok: /\d/.test(pw), label: 'A number' },
 ];
 
+const FATAL = /locked|expired|cancelled|not valid|already opened|works only once|timed out|already used|new invite|resend your invite/i;
+
 export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPrivacy }) {
-  const [stage, setStage] = useState('loading'); // loading | code | details | done | error
+  const [stage, setStage] = useState('loading'); // loading | intro | code | details | done | error
   const [invite, setInvite] = useState(null);
+  const [session, setSession] = useState(null); // { sessionToken, emailMasked, codeMinutes, sendsLeft } (memory only)
   const [fatal, setFatal] = useState('');
   const [code, setCode] = useState('');
   const [details, setDetails] = useState(null);
@@ -27,27 +34,62 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
   const [emailUpdates, setEmailUpdates] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+
+  const isAdmin = (details?.kind || session?.kind || invite?.kind) === 'admin';
+  const inProgress = stage === 'code' || stage === 'details';
 
   useEffect(() => {
     let alive = true;
-    if (!inviteParam) { setFatal('This page needs the link from your InnoVend invite email.'); setStage('error'); return undefined; }
+    if (!inviteParam) { setFatal('This page needs the one time link InnoVend sent you.'); setStage('error'); return undefined; }
     call('getOnboardingInvite')({ invite: inviteParam })
-      .then((r) => { if (alive) { setInvite(r.data); setStage('code'); } })
+      .then((r) => { if (alive) { setInvite(r.data); setStage('intro'); } })
       .catch((e) => { if (alive) { setFatal(friendlyError(e)); setStage('error'); } });
     return () => { alive = false; };
   }, [inviteParam]);
 
-  const verify = async (e) => {
-    e?.preventDefault();
+  // Warn before closing, refreshing or navigating away mid setup.
+  useEffect(() => {
+    if (!inProgress) return undefined;
+    const handler = (e) => { e.preventDefault(); e.returnValue = ''; return ''; };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [inProgress]);
+
+  const failHard = (err) => {
+    const msg = friendlyError(err);
+    if (FATAL.test(msg)) { setFatal(msg); setStage('error'); return true; }
+    setError(msg);
+    return false;
+  };
+
+  const start = async () => {
     setBusy(true); setError('');
     try {
-      const r = await call('verifyOnboardingCode')({ invite: inviteParam, accessCode: code });
-      setDetails({ firstName: r.data.firstName, lastName: r.data.lastName, phone: r.data.phone || '', title: r.data.title || '', email: r.data.email, businessName: r.data.businessName });
+      const r = await call('startOnboardingSession')({ invite: inviteParam });
+      setSession(r.data);
+      setStage('code');
+    } catch (err) { failHard(err); } finally { setBusy(false); }
+  };
+
+  const verify = async (e) => {
+    e?.preventDefault();
+    setBusy(true); setError(''); setNote('');
+    try {
+      const r = await call('verifyOnboardingCode')({ invite: inviteParam, sessionToken: session.sessionToken, accessCode: code });
+      setDetails({ kind: r.data.kind, firstName: r.data.firstName, lastName: r.data.lastName, phone: r.data.phone || '', title: r.data.title || '', email: r.data.email, businessName: r.data.businessName });
       setStage('details');
-    } catch (err) {
-      const msg = friendlyError(err);
-      if (/locked|expired|cancelled|not valid/i.test(msg)) { setFatal(msg); setStage('error'); } else setError(msg);
-    } finally { setBusy(false); }
+    } catch (err) { failHard(err); } finally { setBusy(false); }
+  };
+
+  const newCode = async () => {
+    setBusy(true); setError(''); setNote('');
+    try {
+      const r = await call('resendOnboardingCode')({ invite: inviteParam, sessionToken: session.sessionToken });
+      setSession((s) => ({ ...s, sendsLeft: r.data.sendsLeft }));
+      setCode('');
+      setNote('We emailed you a new code. Only the newest code works.');
+    } catch (err) { failHard(err); } finally { setBusy(false); }
   };
 
   const finish = async (e) => {
@@ -59,12 +101,13 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
     setBusy(true);
     try {
       await call('completeOnboarding')({
-        invite: inviteParam, accessCode: code, password: pw, acceptTerms: true, emailUpdates,
+        invite: inviteParam, sessionToken: session.sessionToken, password: pw, acceptTerms: true, emailUpdates,
         firstName: details.firstName, lastName: details.lastName, phone: details.phone, title: details.title,
       });
-      await signInWithEmailAndPassword(auth, details.email, pw);
+      // Clients go straight into their portal. Admins must sign in through the admin portal with 2FA.
+      if (details.kind !== 'admin') await signInWithEmailAndPassword(auth, details.email, pw);
       setStage('done');
-    } catch (err) { setError(friendlyError(err)); } finally { setBusy(false); }
+    } catch (err) { failHard(err); } finally { setBusy(false); }
   };
 
   const shell = (children) => (
@@ -72,11 +115,18 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
       <div className="w-full max-w-md">
         <div className="flex items-center gap-2 mb-6 justify-center">
           <div className="w-10 h-10 bg-gradient-to-br from-blue-400 to-cyan-400 rounded-lg flex items-center justify-center text-2xl">🏪</div>
-          <span className="text-xl font-bold">InnoVend client portal</span>
+          <span className="text-xl font-bold">{isAdmin ? 'InnoVend admin setup' : 'InnoVend client portal'}</span>
         </div>
         <Card className="p-6">{children}</Card>
         <p className="text-center text-xs text-gray-500 mt-4">Need help? Email <a className="text-blue-300" href="mailto:hello@innovend.net">hello@innovend.net</a></p>
       </div>
+    </div>
+  );
+
+  const StayWarning = () => (
+    <div className="flex gap-3 p-3 bg-yellow-500/10 border border-yellow-400/40 rounded-lg text-sm text-yellow-100" data-testid="stay-warning">
+      <AlertTriangle className="w-5 h-5 text-yellow-300 flex-shrink-0" />
+      <p><b>Stay on this page.</b> Do not close, refresh or leave it until you finish. For your security this link works only once, so leaving means you will need a new invite and have to start over.</p>
     </div>
   );
 
@@ -98,8 +148,17 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
       <div className="text-center py-4">
         <CheckCircle2 className="w-14 h-14 text-green-400 mx-auto mb-3" />
         <h1 className="text-2xl font-bold mb-2">You are all set, {details.firstName}!</h1>
-        <p className="text-gray-400 text-sm">Your portal for {details.businessName} is ready. Next time, sign in at innovend.net with <b>{details.email}</b> using <b>Log In</b>.</p>
-        <Button className="mt-6 w-full" onClick={() => onDone && onDone('dashboard')} data-testid="open-portal">Open my portal</Button>
+        {isAdmin ? (
+          <>
+            <p className="text-gray-400 text-sm">Your admin account is ready. Sign in at the admin portal with <b>{details.email}</b> and your new password. Each time, we email you a 6 digit sign in code.</p>
+            <Button className="mt-6 w-full" onClick={() => { window.location.href = '/admin-access-secure-portal'; }} data-testid="open-admin">Go to the admin portal</Button>
+          </>
+        ) : (
+          <>
+            <p className="text-gray-400 text-sm">Your portal for {details.businessName} is ready. Next time, sign in at innovend.net with <b>{details.email}</b> using <b>Log In</b>.</p>
+            <Button className="mt-6 w-full" onClick={() => onDone && onDone('dashboard')} data-testid="open-portal">Open my portal</Button>
+          </>
+        )}
       </div>,
     );
   }
@@ -107,42 +166,61 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
   return shell(
     <>
       <div className="flex gap-1.5 mb-5" aria-hidden="true">
-        {[0, 1].map((i) => <div key={i} className={cx('h-1.5 flex-1 rounded-full', (stage === 'code' ? 0 : 1) >= i ? 'bg-blue-400' : 'bg-slate-700')} />)}
+        {[0, 1, 2].map((i) => <div key={i} className={cx('h-1.5 flex-1 rounded-full', ({ intro: 0, code: 1, details: 2 }[stage]) >= i ? 'bg-blue-400' : 'bg-slate-700')} />)}
       </div>
 
-      {stage === 'code' && (
-        <form onSubmit={verify} className="space-y-4">
+      {(stage === 'intro' || stage === 'code') && (
+        <div className="space-y-4">
           <div>
             <h1 className="text-2xl font-bold">Welcome, {invite.firstName}!</h1>
-            <p className="text-gray-400 text-sm mt-1">Let's set up the InnoVend portal for <b className="text-white">{invite.businessName}</b>. It takes about 2 minutes.</p>
+            <p className="text-gray-400 text-sm mt-1">{invite.kind === 'admin'
+              ? 'You have been invited to be an InnoVend admin. Setup takes about 2 minutes.'
+              : <>Let's set up the InnoVend portal for <b className="text-white">{invite.businessName}</b>. It takes about 2 minutes.</>}</p>
           </div>
           <div className="flex gap-3 p-3 bg-blue-500/10 border border-blue-400/30 rounded-lg text-sm">
             <ShieldCheck className="w-5 h-5 text-blue-300 flex-shrink-0" />
-            <p>{invite.codeDelivery === 'email'
-              ? 'Enter the 6 character access code from your invite email.'
-              : `Enter the 6 character access code InnoVend texted you${invite.phoneLast4 ? ` (to the number ending in ${invite.phoneLast4})` : ''}.`}</p>
+            <p>When you tap <b>Start setup</b>, we email a 6 digit activation code to <b>{invite.emailMasked}</b>. Have your email open, and finish on this page without leaving it.</p>
           </div>
-          <Field label="Access code">
-            <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
-              className="text-center text-2xl font-mono tracking-[0.4em] uppercase" placeholder="------" autoFocus autoComplete="one-time-code" inputMode="text" name="accessCode" />
-          </Field>
-          <ErrorNote>{error}</ErrorNote>
-          <Button type="submit" className="w-full" loading={busy} disabled={code.length !== 6}>Continue</Button>
-          <p className="text-xs text-gray-500 text-center">No code? Reply to the invite email or text Anay and we will send it again.</p>
-        </form>
+          <ErrorNote>{stage === 'intro' ? error : ''}</ErrorNote>
+          <Button className="w-full" onClick={start} loading={busy && stage === 'intro'} data-testid="start-setup"><Mail className="w-4 h-4" /> Start setup and email my code</Button>
+        </div>
+      )}
+
+      {stage === 'code' && (
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="code-title">
+          <form onSubmit={verify} className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl" data-testid="code-popup">
+            <div>
+              <h2 id="code-title" className="text-xl font-bold">Enter your activation code</h2>
+              <p className="text-gray-400 text-sm mt-1">We just emailed a 6 digit code to <b className="text-white">{session.emailMasked}</b>. It works for {session.codeMinutes} minutes. Check spam if you do not see it.</p>
+            </div>
+            <StayWarning />
+            <Field label="Activation code">
+              <Input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="text-center text-2xl font-mono tracking-[0.4em]" placeholder="------" autoFocus autoComplete="one-time-code" inputMode="numeric" name="accessCode" />
+            </Field>
+            <ErrorNote>{error}</ErrorNote>
+            {note && <p className="text-sm text-green-300">{note}</p>}
+            <Button type="submit" className="w-full" loading={busy} disabled={code.length !== 6}>Continue</Button>
+            {session.sendsLeft > 0 && (
+              <button type="button" className="w-full text-sm text-blue-300 underline disabled:opacity-50" onClick={newCode} disabled={busy} data-testid="new-code">Email me a new code</button>
+            )}
+          </form>
+        </div>
       )}
 
       {stage === 'details' && (
         <form onSubmit={finish} className="space-y-4">
           <div>
-            <h1 className="text-xl font-bold">Confirm your info and create a password</h1>
+            <h1 className="text-xl font-bold">Code confirmed. Now create your password.</h1>
             <p className="text-gray-400 text-sm mt-1">You will sign in with <b className="text-white">{details.email}</b>.</p>
           </div>
+          <StayWarning />
           <div className="grid grid-cols-2 gap-3">
             <Field label="First name"><Input value={details.firstName} onChange={(e) => setDetails({ ...details, firstName: e.target.value })} autoComplete="given-name" /></Field>
             <Field label="Last name"><Input value={details.lastName} onChange={(e) => setDetails({ ...details, lastName: e.target.value })} autoComplete="family-name" /></Field>
           </div>
           <Field label="Mobile phone" hint={details.phone ? fmtPhone(details.phone) : ''}><Input inputMode="numeric" value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} autoComplete="tel-national" /></Field>
+          <input type="email" autoComplete="username" value={details.email} readOnly hidden />
           <Field label="Password">
             <div className="relative">
               <Input type={showPw ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" name="new-password" />
@@ -155,14 +233,16 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
           <Field label="Confirm password"><Input type={showPw ? 'text' : 'password'} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" name="confirm-password" /></Field>
           <label className="flex gap-3 text-sm items-start">
             <input type="checkbox" className="mt-1 w-4 h-4" checked={terms} onChange={(e) => setTerms(e.target.checked)} name="terms" />
-            <span>I agree to the InnoVend <button type="button" className="text-blue-300 underline" onClick={onShowTerms}>Terms of Service</button> and <button type="button" className="text-blue-300 underline" onClick={onShowPrivacy}>Privacy Policy</button>, and I am authorized to manage this account for {details.businessName}.</span>
+            <span>I agree to the InnoVend <button type="button" className="text-blue-300 underline" onClick={onShowTerms}>Terms of Service</button> and <button type="button" className="text-blue-300 underline" onClick={onShowPrivacy}>Privacy Policy</button>{isAdmin ? ', and I will keep my admin login private.' : `, and I am authorized to manage this account for ${details.businessName}.`}</span>
           </label>
-          <label className="flex gap-3 text-sm items-start">
-            <input type="checkbox" className="mt-1 w-4 h-4" checked={emailUpdates} onChange={(e) => setEmailUpdates(e.target.checked)} />
-            <span className="text-gray-400">Email me about restocks and service updates.</span>
-          </label>
+          {!isAdmin && (
+            <label className="flex gap-3 text-sm items-start">
+              <input type="checkbox" className="mt-1 w-4 h-4" checked={emailUpdates} onChange={(e) => setEmailUpdates(e.target.checked)} />
+              <span className="text-gray-400">Email me about restocks and service updates.</span>
+            </label>
+          )}
           <ErrorNote>{error}</ErrorNote>
-          <Button type="submit" className="w-full" loading={busy}><KeyRound className="w-4 h-4" /> Create my portal</Button>
+          <Button type="submit" className="w-full" loading={busy}><KeyRound className="w-4 h-4" /> {isAdmin ? 'Create my admin account' : 'Create my portal'}</Button>
         </form>
       )}
     </>,

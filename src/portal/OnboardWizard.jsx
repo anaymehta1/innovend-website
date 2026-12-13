@@ -1,14 +1,21 @@
-// Admin: step by step "Onboard client" wizard.
+// Admin: step by step "Onboard" wizard for new clients, more people at a client, and admins.
 import React, { useMemo, useState } from 'react';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../services/firebase';
-import { CheckCircle2, Copy, MessageSquare, Mail, ShieldCheck, ChevronLeft, ChevronRight, Link as LinkIcon, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, Copy, MessageSquare, Mail, ShieldCheck, ChevronLeft, ChevronRight, Link as LinkIcon, AlertTriangle, Building2, Users, Shield } from 'lucide-react';
 import {
   Modal, Field, Input, Select, Textarea, Button, ErrorNote, SuccessNote, copyText, friendlyError, fmtPhone,
   MACHINE_TYPES, FACILITY_LOCATIONS, BUSINESS_TYPES, cx,
 } from './ui';
 
-const STEPS = ['Contact', 'Business', 'Machine', 'Security', 'Review'];
+const KINDS = [
+  { id: 'new', icon: Building2, title: 'New client business', text: 'A new location getting a machine. Creates the business, the machine and their portal login.' },
+  { id: 'existing', icon: Users, title: 'Another person at a client', text: 'A manager or staff member at a business you already serve.' },
+  { id: 'admin', icon: Shield, title: 'Admin', text: 'Full access to this admin portal: clients, machines, requests and invites.' },
+];
+const stepsFor = (who) => (who === 'admin'
+  ? ['Who', 'Contact', 'Security', 'Review']
+  : ['Who', 'Contact', 'Business', 'Machine', 'Security', 'Review']);
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v || '');
 
 export function smsHref(phone, body) {
@@ -19,56 +26,65 @@ export function smsHref(phone, body) {
 
 export function InviteResult({ result, contact, onClose, onAnother }) {
   const [copied, setCopied] = useState('');
+  const isAdmin = result.kind === 'admin';
+  const byMe = result.linkDelivery !== 'email';
   const doCopy = async (what, text) => {
     if (await copyText(text)) {
       setCopied(what);
       setTimeout(() => setCopied(''), 2000);
     }
   };
+  const share = async () => {
+    try { await navigator.share({ text: result.smsText }); } catch { /* cancelled */ }
+  };
   return (
     <div className="space-y-5">
       <div className="text-center">
         <CheckCircle2 className="w-14 h-14 text-green-400 mx-auto mb-2" />
-        <h3 className="text-xl font-bold">Invite created for {contact.firstName}</h3>
+        <h3 className="text-xl font-bold">{isAdmin ? 'Admin invite' : 'Invite'} ready for {contact.firstName}</h3>
         {result.emailSent ? (
-          <p className="text-gray-400 text-sm mt-1">The invite email was sent to {contact.email}.</p>
+          <p className="text-gray-400 text-sm mt-1">{byMe
+            ? `We emailed ${contact.email} a heads up. Now send them the one time link below.`
+            : `The one time link was emailed to ${contact.email}.`}</p>
         ) : (
-          <p className="text-yellow-300 text-sm mt-1 flex items-center justify-center gap-1"><AlertTriangle className="w-4 h-4" /> The email did not send. Copy the link below and send it yourself.</p>
+          <p className="text-yellow-300 text-sm mt-1 flex items-center justify-center gap-1"><AlertTriangle className="w-4 h-4" /> {result.emailError || 'The email did not send.'}</p>
         )}
       </div>
 
-      <div className="bg-slate-800 border border-blue-400/30 rounded-xl p-4 text-center">
-        <p className="text-xs uppercase tracking-wider text-gray-400 mb-1">Access code</p>
-        <p className="text-3xl font-mono font-bold tracking-[0.3em] text-cyan-300" data-testid="access-code">{result.accessCode}</p>
-        <p className="text-xs text-gray-500 mt-2">Expires {new Date(result.expiresAt).toLocaleDateString()}. This is the only time you will see this code. Resend makes a new one.</p>
+      <div className="bg-slate-800 border border-blue-400/30 rounded-xl p-4">
+        <p className="text-xs uppercase tracking-wider text-gray-400 mb-1">One time setup link</p>
+        <p className="text-sm font-mono break-all text-cyan-300" data-testid="invite-link">{result.link}</p>
+        <p className="text-xs text-gray-500 mt-2">Works once and expires {new Date(result.expiresAt).toLocaleDateString()}. When {contact.firstName} taps Start, a 6 digit activation code is emailed to them. If they leave the page they need a new link: press Resend on the Onboarding tab.</p>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-3">
-        <a href={smsHref(contact.phone, result.smsText)} className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-semibold bg-green-600 hover:bg-green-700">
-          <MessageSquare className="w-4 h-4" /> Text the code {contact.phone ? `to ${fmtPhone(contact.phone)}` : ''}
-        </a>
+        {contact.phone ? (
+          <a href={smsHref(contact.phone, result.smsText)} className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-semibold bg-green-600 hover:bg-green-700" data-testid="text-link">
+            <MessageSquare className="w-4 h-4" /> Text the link to {fmtPhone(contact.phone)}
+          </a>
+        ) : typeof navigator !== 'undefined' && navigator.share ? (
+          <Button onClick={share}><MessageSquare className="w-4 h-4" /> Share the link</Button>
+        ) : null}
         <Button variant="secondary" onClick={() => doCopy('sms', result.smsText)}>
-          <Copy className="w-4 h-4" /> {copied === 'sms' ? 'Copied!' : 'Copy text message'}
+          <Copy className="w-4 h-4" /> {copied === 'sms' ? 'Copied!' : 'Copy message with link'}
         </Button>
         <Button variant="secondary" onClick={() => doCopy('link', result.link)}>
-          <LinkIcon className="w-4 h-4" /> {copied === 'link' ? 'Copied!' : 'Copy invite link'}
-        </Button>
-        <Button variant="secondary" onClick={() => doCopy('code', result.accessCode)}>
-          <Copy className="w-4 h-4" /> {copied === 'code' ? 'Copied!' : 'Copy code only'}
+          <LinkIcon className="w-4 h-4" /> {copied === 'link' ? 'Copied!' : 'Copy link only'}
         </Button>
       </div>
 
       <div className="bg-slate-800/60 rounded-xl p-4 text-sm">
         <p className="font-semibold mb-2">What happens next</p>
         <ol className="list-decimal pl-5 space-y-1 text-gray-300">
-          <li>Send {contact.firstName} the access code by text (button above).</li>
-          <li>They open the email link, enter the code, create a password and accept the terms.</li>
-          <li>You get an email when they finish, and they show up under Clients as active.</li>
+          {byMe && <li>Send {contact.firstName} the link (buttons above).</li>}
+          <li>They open it and tap Start. A 6 digit code is emailed to {contact.email}.</li>
+          <li>They enter the code on the same page, then create a password.</li>
+          <li>You get an email when they finish{isAdmin ? '. They sign in at the admin portal with a 2FA code each time.' : ', and they show up under Clients as active.'}</li>
         </ol>
       </div>
 
       <div className="flex flex-wrap gap-3 justify-end">
-        {onAnother && <Button variant="ghost" onClick={onAnother}>Onboard another</Button>}
+        {onAnother && <Button variant="ghost" onClick={onAnother}>Add another person</Button>}
         <Button onClick={onClose}>Done</Button>
       </div>
     </div>
@@ -77,6 +93,7 @@ export function InviteResult({ result, contact, onClose, onAnother }) {
 
 export default function OnboardWizard({ businesses = [], prefill = {}, onClose, onCreated }) {
   const blank = useMemo(() => ({
+    who: prefill.kind === 'admin' ? 'admin' : prefill.businessId ? 'existing' : 'new',
     firstName: prefill.firstName || '',
     lastName: prefill.lastName || '',
     email: prefill.email || '',
@@ -90,7 +107,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
     city: prefill.city || '',
     state: prefill.state || 'MD',
     zip: prefill.zip || '',
-    addMachine: true,
+    addMachine: !prefill.businessId,
     machineType: 'combo',
     facilityLocation: '',
     facilityCustom: '',
@@ -98,7 +115,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
     installDate: '',
     contractEndDate: '',
     machineId: '',
-    codeDelivery: 'text',
+    linkDelivery: 'me',
     personalNote: '',
   }), [prefill]);
 
@@ -110,20 +127,23 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
   const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
 
   const selectedBusiness = businesses.find((b) => b.id === f.businessId);
+  const STEPS = stepsFor(f.who);
+  const cur = STEPS[step];
+  const isAdmin = f.who === 'admin';
+  const pickWho = (who) => setF((prev) => ({ ...prev, who, businessMode: who === 'existing' ? 'existing' : 'new', addMachine: who === 'new' }));
 
   const stepError = () => {
-    if (step === 0) {
-      if (!f.firstName.trim() || !f.lastName.trim()) return 'Enter the client\'s first and last name.';
-      if (!isEmail(f.email.trim())) return 'Enter a valid email. The invite link goes there.';
+    if (cur === 'Contact') {
+      if (!f.firstName.trim() || !f.lastName.trim()) return 'Enter their first and last name.';
+      if (!isEmail(f.email.trim())) return 'Enter a valid email. Their activation code is emailed there.';
       if (f.phone && f.phone.length !== 10) return 'Phone must be 10 digits (or leave it blank).';
-      if (f.codeDelivery === 'text' && !f.phone) return null; // warned on security step
     }
-    if (step === 1) {
+    if (cur === 'Business') {
       if (f.businessMode === 'existing' && !f.businessId) return 'Pick a business, or switch to "New business".';
       if (f.businessMode === 'new' && !f.businessName.trim()) return 'Enter the business name.';
       if (f.businessMode === 'new' && f.zip && !/^\d{5}$/.test(f.zip)) return 'ZIP must be 5 digits.';
     }
-    if (step === 2 && f.addMachine && f.facilityLocation === 'custom' && !f.facilityCustom.trim()) return 'Type the custom spot, or pick one from the list.';
+    if (cur === 'Machine' && f.addMachine && f.facilityLocation === 'custom' && !f.facilityCustom.trim()) return 'Type the custom spot, or pick one from the list.';
     return null;
   };
 
@@ -145,12 +165,13 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
         email: f.email.trim().toLowerCase(),
         phone: f.phone,
         title: f.title.trim(),
-        codeDelivery: f.codeDelivery,
+        kind: isAdmin ? 'admin' : 'client',
+        linkDelivery: f.linkDelivery,
         personalNote: f.personalNote.trim(),
       };
-      if (f.businessMode === 'existing') payload.businessId = f.businessId;
-      else Object.assign(payload, { businessName: f.businessName.trim(), businessType: f.businessType, address: f.address.trim(), city: f.city.trim(), state: f.state, zip: f.zip.trim() });
-      if (f.addMachine) {
+      if (!isAdmin && f.businessMode === 'existing') payload.businessId = f.businessId;
+      else if (!isAdmin) Object.assign(payload, { businessName: f.businessName.trim(), businessType: f.businessType, address: f.address.trim(), city: f.city.trim(), state: f.state, zip: f.zip.trim() });
+      if (!isAdmin && f.addMachine) {
         payload.machine = {
           add: true,
           machineType: f.machineType,
@@ -173,7 +194,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
 
   if (result) {
     return (
-      <Modal title="Client invited" onClose={onClose}>
+      <Modal title={isAdmin ? 'Admin invited' : 'Invite created'} onClose={onClose}>
         <InviteResult result={result} contact={f} onClose={onClose} onAnother={() => { setResult(null); setF(blank); setStep(0); }} />
       </Modal>
     );
@@ -184,12 +205,12 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
       {step > 0 && <Button variant="ghost" onClick={() => { setError(''); setStep(step - 1); }}><ChevronLeft className="w-4 h-4" /> Back</Button>}
       {step < STEPS.length - 1
         ? <Button onClick={next}>Next <ChevronRight className="w-4 h-4" /></Button>
-        : <Button variant="success" onClick={submit} loading={saving}><Mail className="w-4 h-4" /> Create invite and send email</Button>}
+        : <Button variant="success" onClick={submit} loading={saving} data-testid="create-invite"><Mail className="w-4 h-4" /> Create invite</Button>}
     </>
   );
 
   return (
-    <Modal title="Onboard a client" subtitle={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`} onClose={onClose} footer={footer}>
+    <Modal title={isAdmin ? 'Add an admin' : 'Onboard'} subtitle={`Step ${step + 1} of ${STEPS.length}: ${cur}`} onClose={onClose} footer={footer}>
       {/* progress */}
       <div className="flex gap-1.5 mb-5" aria-hidden="true">
         {STEPS.map((s, i) => (
@@ -198,20 +219,35 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
       </div>
 
       <div className="space-y-4">
-        {step === 0 && (
+        {cur === 'Who' && (
+          <div className="space-y-2">
+            <p className="text-sm text-gray-400">Who are you adding?</p>
+            {KINDS.map((k) => (
+              <button key={k.id} type="button" onClick={() => pickWho(k.id)} data-testid={`who-${k.id}`}
+                disabled={k.id === 'existing' && businesses.length === 0}
+                className={cx('w-full flex gap-3 p-3 rounded-lg border text-left disabled:opacity-40', f.who === k.id ? (k.id === 'admin' ? 'border-yellow-400 bg-yellow-500/10' : 'border-blue-400 bg-blue-500/15') : 'border-gray-600')}>
+                <k.icon className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                <span><b>{k.title}</b><br /><span className="text-sm text-gray-400">{k.text}</span></span>
+              </button>
+            ))}
+            {isAdmin && <p className="text-sm text-yellow-300 flex gap-2"><AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" /> Only add admins you fully trust. Every admin can see and change everything. You get an email when the invite is created and when they finish.</p>}
+          </div>
+        )}
+
+        {cur === 'Contact' && (
           <>
-            <p className="text-sm text-gray-400">Who will use the client portal? This is usually the owner or manager you talk to.</p>
+            <p className="text-sm text-gray-400">{isAdmin ? 'Their email is where the activation code and every 2FA sign in code go.' : 'Who will use the client portal? This is usually the owner or manager you talk to.'}</p>
             <div className="grid grid-cols-2 gap-3">
               <Field label="First name" required><Input value={f.firstName} onChange={set('firstName')} autoFocus name="firstName" /></Field>
               <Field label="Last name" required><Input value={f.lastName} onChange={set('lastName')} name="lastName" /></Field>
             </div>
-            <Field label="Email" required hint="The secure invite link is emailed here."><Input type="email" inputMode="email" value={f.email} onChange={set('email')} name="email" /></Field>
-            <Field label="Mobile phone" hint="Used to text them the access code."><Input type="tel" inputMode="numeric" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} placeholder="3015551234" name="phone" /></Field>
+            <Field label="Email" required hint="Their activation code is emailed here. It becomes their sign in."><Input type="email" inputMode="email" value={f.email} onChange={set('email')} name="email" /></Field>
+            <Field label="Mobile phone" hint="So you can text them the one time link."><Input type="tel" inputMode="numeric" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} placeholder="3015551234" name="phone" /></Field>
             <Field label="Role / title"><Input value={f.title} onChange={set('title')} placeholder="Owner, manager, front desk..." /></Field>
           </>
         )}
 
-        {step === 1 && (
+        {cur === 'Business' && (
           <>
             <div className="grid grid-cols-2 gap-2">
               {['new', 'existing'].map((m) => (
@@ -250,7 +286,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
           </>
         )}
 
-        {step === 2 && (
+        {cur === 'Machine' && (
           <>
             <label className="flex items-center gap-3 p-3 bg-slate-800 rounded-lg cursor-pointer">
               <input type="checkbox" checked={f.addMachine} onChange={set('addMachine')} className="w-5 h-5" />
@@ -290,42 +326,45 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
           </>
         )}
 
-        {step === 3 && (
+        {cur === 'Security' && (
           <>
             <div className="flex items-start gap-3 p-3 bg-blue-500/10 border border-blue-400/30 rounded-lg text-sm">
               <ShieldCheck className="w-5 h-5 text-blue-300 flex-shrink-0 mt-0.5" />
-              <p>Every invite has a <b>one time link</b> (emailed) plus a <b>6 character access code</b>. Both are needed. Links expire in 7 days, lock after 5 wrong codes, and you can cancel or reissue them any time.</p>
+              <p>{f.firstName || 'They'} get a <b>one time link</b>. When they open it and tap Start, the link is used up and a <b>6 digit activation code</b> is emailed to them. They must enter it on that same page within 15 minutes, then set a password. If they leave or refresh, they need a new link. 5 wrong codes locks the invite. Links expire in 7 days.</p>
             </div>
-            <Field label="How should the client get the access code?">
+            <Field label="How should they get the link?">
               <div className="space-y-2">
-                <label className={cx('flex gap-3 p-3 rounded-lg border cursor-pointer', f.codeDelivery === 'text' ? 'border-green-400 bg-green-500/10' : 'border-gray-600')}>
-                  <input type="radio" name="cd" checked={f.codeDelivery === 'text'} onChange={() => setF({ ...f, codeDelivery: 'text' })} />
-                  <span><b>I will text it to them</b> (recommended)<br /><span className="text-sm text-gray-400">Safer: someone who only has their email cannot get in. You get a one tap "Text the code" button next.</span></span>
+                <label className={cx('flex gap-3 p-3 rounded-lg border cursor-pointer', f.linkDelivery === 'me' ? 'border-green-400 bg-green-500/10' : 'border-gray-600')}>
+                  <input type="radio" name="ld" checked={f.linkDelivery === 'me'} onChange={() => setF({ ...f, linkDelivery: 'me' })} />
+                  <span><b>I will text or send it myself</b> (recommended)<br /><span className="text-sm text-gray-400">Most secure: the link and the code travel separately, so someone with only their email cannot get in. We still email them a short heads up.</span></span>
                 </label>
-                <label className={cx('flex gap-3 p-3 rounded-lg border cursor-pointer', f.codeDelivery === 'email' ? 'border-yellow-400 bg-yellow-500/10' : 'border-gray-600')}>
-                  <input type="radio" name="cd" checked={f.codeDelivery === 'email'} onChange={() => setF({ ...f, codeDelivery: 'email' })} />
-                  <span><b>Put it in the email</b><br /><span className="text-sm text-gray-400">Easier, less secure. Use when you cannot text them.</span></span>
+                <label className={cx('flex gap-3 p-3 rounded-lg border cursor-pointer', f.linkDelivery === 'email' ? 'border-yellow-400 bg-yellow-500/10' : 'border-gray-600')}>
+                  <input type="radio" name="ld" checked={f.linkDelivery === 'email'} onChange={() => setF({ ...f, linkDelivery: 'email' })} />
+                  <span><b>Email the link for me</b><br /><span className="text-sm text-gray-400">Easier. Use when you cannot text them.</span></span>
                 </label>
               </div>
             </Field>
-            {f.codeDelivery === 'text' && !f.phone && <p className="text-sm text-yellow-300">No phone number entered. You will need to send the code another way (copy button on the next screen).</p>}
+            {f.linkDelivery === 'me' && !f.phone && <p className="text-sm text-yellow-300">No phone number entered. You can still copy or share the link on the next screen.</p>}
             <Field label="Personal note in the email (optional)">
-              <Textarea value={f.personalNote} onChange={set('personalNote')} placeholder="Great meeting you today! Here is your portal..." maxLength={1000} />
+              <Textarea value={f.personalNote} onChange={set('personalNote')} placeholder={isAdmin ? 'Welcome to the team!' : 'Great meeting you today! Here is your portal...'} maxLength={1000} />
             </Field>
           </>
         )}
 
-        {step === 4 && (
+        {cur === 'Review' && (
           <div className="space-y-3 text-sm">
-            <Summary title="Contact" lines={[`${f.firstName} ${f.lastName}${f.title ? `, ${f.title}` : ''}`, f.email, fmtPhone(f.phone)]} onEdit={() => setStep(0)} />
-            <Summary title="Business" lines={f.businessMode === 'existing'
+            <Summary title="Adding" lines={[KINDS.find((k) => k.id === f.who)?.title]} onEdit={() => setStep(0)} />
+            <Summary title="Contact" lines={[`${f.firstName} ${f.lastName}${f.title ? `, ${f.title}` : ''}`, f.email, fmtPhone(f.phone)]} onEdit={() => setStep(1)} />
+            {!isAdmin && <Summary title="Business" lines={f.businessMode === 'existing'
               ? [selectedBusiness?.businessName, 'Existing business']
-              : [f.businessName, [f.address, f.city, f.state, f.zip].filter(Boolean).join(', ')]} onEdit={() => setStep(1)} />
-            <Summary title="Machine" lines={f.addMachine
+              : [f.businessName, [f.address, f.city, f.state, f.zip].filter(Boolean).join(', ')]} onEdit={() => setStep(2)} />}
+            {!isAdmin && <Summary title="Machine" lines={f.addMachine
               ? [MACHINE_TYPES.find((t) => t.value === f.machineType)?.label, f.facilityLocation === 'custom' ? f.facilityCustom : f.facilityLocation, f.machineStatus.replace('-', ' ')]
-              : ['None for now']} onEdit={() => setStep(2)} />
-            <Summary title="Access code" lines={[f.codeDelivery === 'text' ? 'You text it to them' : 'Included in the email']} onEdit={() => setStep(3)} />
-            <p className="text-gray-400">Pressing the button creates the business{f.addMachine ? ' and machine' : ''}, and emails {f.firstName} their invite.</p>
+              : ['None for now']} onEdit={() => setStep(3)} />}
+            <Summary title="One time link" lines={[f.linkDelivery === 'me' ? 'You text or send it yourself' : 'Emailed for you', 'Activation code emailed when they open it']} onEdit={() => setStep(STEPS.indexOf('Security'))} />
+            <p className="text-gray-400">{isAdmin
+              ? `Pressing the button creates an admin invite for ${f.firstName}. Nothing has admin access until they finish setup.`
+              : `Pressing the button ${f.businessMode === 'new' ? 'creates the business' : 'adds them to the business'}${f.addMachine ? ' and machine' : ''}, and gives you their one time link.`}</p>
           </div>
         )}
 

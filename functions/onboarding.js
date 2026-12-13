@@ -36,6 +36,9 @@ const SITE_URL = 'https://innovend.net';
 const DEFAULT_ADMIN_EMAILS = ['anay.mehta@innovend.net'];
 const INVITE_TTL_DAYS = 7;
 const MAX_CODE_ATTEMPTS = 5;
+const CODE_TTL_MIN = 15;      // emailed code is good for 15 minutes
+const SESSION_TTL_MIN = 45;   // the whole setup must finish within 45 minutes of opening the link
+const MAX_CODE_SENDS = 3;     // first code plus 2 "send a new code" taps
 
 const withEmail = functions.runWith({ secrets: [RESEND_API_KEY] });
 const HttpsError = functions.https.HttpsError;
@@ -66,15 +69,6 @@ function safeEqual(a, b) {
   const ab = Buffer.from(String(a));
   const bb = Buffer.from(String(b));
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
-}
-
-// No 0/O/1/I/L so codes are easy to read out over the phone.
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-function makeAccessCode() {
-  let out = '';
-  const bytes = crypto.randomBytes(6);
-  for (let i = 0; i < 6; i++) out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
-  return out;
 }
 
 function normalizeCode(code) {
@@ -209,8 +203,41 @@ async function loadInviteByParam(param) {
   return { ref, invite, inviteId };
 }
 
+const LINK_USED_MSG = 'This one time link was already opened. For your security each link works only once, so if you left the page you need a new one. Please ask InnoVend to resend your invite.';
+
+/** The link is one time: it only works while the invite is still unopened. */
+function requireUnopened(invite) {
+  if (invite.status !== 'sent') throw new HttpsError('failed-precondition', LINK_USED_MSG);
+}
+
+/** Every step after opening the link must come from the same browser tab (session token kept only in memory). */
+function requireSession(invite, sessionToken) {
+  const ok = invite.sessionHash && safeEqual(sha256(String(sessionToken || '')), invite.sessionHash);
+  if (!ok) throw new HttpsError('failed-precondition', LINK_USED_MSG);
+  if (invite.sessionExpiresAt && invite.sessionExpiresAt.toDate() < new Date()) {
+    throw new HttpsError('deadline-exceeded', 'This setup took too long and timed out for your security. Please ask InnoVend to resend your invite.');
+  }
+}
+
+function makeEmailCode() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+
+function codeEmailHtml(invite, code) {
+  return layout('Your InnoVend activation code', `
+    <p>Hi ${esc(invite.firstName)},</p>
+    <p>Here is the activation code for the setup page you just opened:</p>
+    <p style="font-size:30px;font-weight:bold;letter-spacing:8px;margin:16px 0;font-family:Menlo,Consolas,monospace;">${esc(code)}</p>
+    <p>It works for ${CODE_TTL_MIN} minutes. Type it into the InnoVend page that is still open. Do not close or refresh that page, or you will need a new invite.</p>
+    <p style="color:#64748b;font-size:13px;">InnoVend will never call or text you to ask for this code. If you did not just open an InnoVend setup link, ignore this email and let us know at hello@innovend.net.</p>`,
+  null, `Your InnoVend activation code is ${code}`);
+}
+
 async function checkAccessCode(ref, invite, accessCode) {
-  if (safeEqual(sha256(normalizeCode(accessCode)), invite.codeHash || '')) return true;
+  if (invite.codeExpiresAt && invite.codeExpiresAt.toDate() < new Date()) {
+    throw new HttpsError('deadline-exceeded', 'That code expired. Tap "Email me a new code" to get a fresh one.');
+  }
+  if (invite.codeHash && safeEqual(sha256(normalizeCode(accessCode)), invite.codeHash)) return true;
   const attempts = (invite.codeAttempts || 0) + 1;
   const update = { codeAttempts: attempts, updatedAt: FieldValue.serverTimestamp() };
   if (attempts >= MAX_CODE_ATTEMPTS) update.status = 'locked';
@@ -218,36 +245,51 @@ async function checkAccessCode(ref, invite, accessCode) {
   if (attempts >= MAX_CODE_ATTEMPTS) {
     await logActivity('invite_locked', `Invite for ${invite.email} locked after ${attempts} wrong access codes`, { inviteId: ref.id });
     notifyAdmins('Security: onboarding invite locked - InnoVend', 'Onboarding invite locked', [
-      ['Client', `${invite.firstName} ${invite.lastName}`],
+      ['Person', `${invite.firstName} ${invite.lastName}`],
       ['Email', invite.email],
-      ['Business', invite.businessName],
-      ['Reason', `${attempts} wrong access codes`],
+      ['Invited as', invite.kind === 'admin' ? 'Admin' : `Client at ${invite.businessName}`],
+      ['Reason', `${attempts} wrong codes`],
     ], '<p>If this was your client, open the admin portal and press <b>Resend</b> to issue a fresh link and code.</p>').catch(() => {});
     throw new HttpsError('permission-denied', 'Too many wrong codes. This invite is now locked. Please contact InnoVend for a new one.');
   }
-  throw new HttpsError('permission-denied', `That access code is not right. ${MAX_CODE_ATTEMPTS - attempts} tries left.`);
+  throw new HttpsError('permission-denied', `That code is not right. ${MAX_CODE_ATTEMPTS - attempts} tries left.`);
 }
 
-function inviteEmailHtml(invite, link, codeInEmail, accessCode) {
-  const codePart = codeInEmail
-    ? `<p>Your access code is <b style="font-size:18px;letter-spacing:3px;">${esc(accessCode)}</b></p>`
-    : '<p>For your security, Anay will text or call you with a <b>6 character access code</b>. You will need it to finish setup.</p>';
+function inviteWhat(invite) {
+  return invite.kind === 'admin' ? 'an InnoVend admin account' : `the InnoVend client portal for <b>${esc(invite.businessName)}</b>`;
+}
+
+function steps() {
+  return `
+    <ol style="padding-left:20px;">
+      <li>Open the one time setup link${'{LINKWHO}'}.</li>
+      <li>Tap <b>Start setup</b>. We email you a 6 digit activation code right then.</li>
+      <li>Enter the code on that same page, without closing or refreshing it.</li>
+      <li>Create your password. Done.</li>
+    </ol>`;
+}
+
+/** linkDelivery 'email': the email carries the link. 'me': Anay sends the link himself, the email is a heads up. */
+function inviteEmailHtml(invite, link) {
+  const byEmail = invite.linkDelivery === 'email';
+  const sender = invite.createdByName || 'Anay';
+  const intro = invite.kind === 'admin'
+    ? `<p>${esc(sender)} added you as an <b>admin</b> on innovend.net. You will be able to manage clients, machines, requests and invites.</p>`
+    : `<p>Welcome to InnoVend! We have set up a client portal for <b>${esc(invite.businessName)}</b>. In the portal you can see your machine details, request restocks or service, report an issue and keep your contact info up to date.</p>`;
   const body = `
     <p>Hi ${esc(invite.firstName)},</p>
-    <p>Welcome to InnoVend! We have set up a client portal for <b>${esc(invite.businessName)}</b>. In the portal you can see your machine details, request restocks or service, report an issue and keep your contact info up to date.</p>
-    <p><b>Setting up takes about 2 minutes:</b></p>
-    <ol style="padding-left:20px;">
-      <li>Tap the button below.</li>
-      <li>Enter your access code.</li>
-      <li>Create a password and accept the terms.</li>
-    </ol>
-    ${codePart}
-    <p style="color:#64748b;font-size:13px;">This link is just for you and expires in ${INVITE_TTL_DAYS} days. If you did not expect this email, you can ignore it.</p>`;
-  return layout('Your InnoVend client portal is ready', body, { url: link, label: 'Set up my portal' });
+    ${intro}
+    <p><b>How to set up ${inviteWhat(invite)} (about 2 minutes):</b></p>
+    ${steps().replace('{LINKWHO}', byEmail ? ' (the button below)' : ` that ${esc(sender)} sends you by text or message`)}
+    <p style="color:#64748b;font-size:13px;">For your security the link works only once and expires in ${INVITE_TTL_DAYS} days. If you leave the page before you finish, ask ${esc(sender)} for a new one. If you did not expect this email, you can ignore it.</p>`;
+  const title = invite.kind === 'admin' ? 'You have been added as an InnoVend admin' : 'Your InnoVend client portal is ready';
+  return layout(title, body, byEmail ? { url: link, label: 'Start my setup' } : null,
+    byEmail ? 'Your one time setup link is inside.' : `${sender} will send you a one time setup link.`);
 }
 
-function smsText(invite, accessCode) {
-  return `Hi ${invite.firstName}, this is Anay from InnoVend. I just emailed you a link to set up your InnoVend client portal. Your access code is ${accessCode}. It expires in ${INVITE_TTL_DAYS} days.`;
+function smsText(invite, link) {
+  const what = invite.kind === 'admin' ? 'your InnoVend admin account' : 'your InnoVend client portal';
+  return `Hi ${invite.firstName}, this is ${invite.createdByName ? invite.createdByName.split(' ')[0] : 'Anay'} from InnoVend. Here is your one time link to set up ${what}: ${link}\nWhen you tap Start, a 6 digit code is emailed to ${invite.email}. Enter it on the same page without leaving it. The link expires in ${INVITE_TTL_DAYS} days.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +298,8 @@ function smsText(invite, accessCode) {
 
 exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) => {
   const adminUser = await requireAdmin(context);
+  const kind = data.kind === 'admin' ? 'admin' : 'client';
+  const linkDelivery = data.linkDelivery === 'email' ? 'email' : 'me';
 
   const contact = {
     firstName: clean(data.firstName, 60),
@@ -283,15 +327,22 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   }
   try {
     await auth.getUserByEmail(contact.email);
-    throw new HttpsError('already-exists', 'This email already has a portal account. Link it to the business from the Clients tab instead.');
+    throw new HttpsError('already-exists', kind === 'admin'
+      ? 'This email already has an account. Open it from the Clients tab and change its role to admin there instead.'
+      : 'This email already has a portal account. Link it to the business from the Clients tab instead.');
   } catch (e) {
     if (e instanceof HttpsError) throw e;
     // auth/user-not-found is the good case
   }
 
+  let businessId = '';
+  let businessName = '';
+  const machineIds = [];
+  if (kind === 'client') {
+
   // Business: link existing or create.
-  let businessId = clean(data.businessId, 60);
-  let businessName = clean(data.businessName, 120);
+  businessId = clean(data.businessId, 60);
+  businessName = clean(data.businessName, 120);
   const location = {
     address: clean(data.address, 200),
     city: clean(data.city, 80),
@@ -325,7 +376,6 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   }
 
   // Optional machine.
-  const machineIds = [];
   if (data.machine && data.machine.add) {
     const m = data.machine;
     const machineId = clean(m.machineId, 40) || `VM${Date.now().toString().slice(-6)}${crypto.randomInt(100, 999)}`;
@@ -357,19 +407,20 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
     });
     machineIds.push(machineId);
   }
+  } // end client only
 
   const inviteRef = db.collection('onboardingInvites').doc();
   const token = crypto.randomBytes(24).toString('base64url');
-  const accessCode = makeAccessCode();
-  const codeInEmail = data.codeDelivery === 'email';
   const invite = {
     ...contact,
-    businessId,
-    businessName,
+    kind,
+    businessId: businessId || null,
+    businessName: kind === 'admin' ? 'InnoVend (admin)' : businessName,
     machineIds,
     tokenHash: sha256(token),
-    codeHash: sha256(accessCode),
-    codeDelivery: codeInEmail ? 'email' : 'text',
+    codeHash: '',
+    linkDelivery,
+    codeDelivery: 'email-on-open',
     codeAttempts: 0,
     status: 'sent',
     personalNote: clean(data.personalNote, 1000),
@@ -387,29 +438,42 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   let emailSent = false;
   let emailError = '';
   try {
-    let html = inviteEmailHtml(invite, link, codeInEmail, accessCode);
+    let html = inviteEmailHtml(invite, link);
     if (invite.personalNote) {
-      html = html.replace('<p><b>Setting up', `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(invite.personalNote)}</p><p><b>Setting up`);
+      html = html.replace('<p><b>How to set up', `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(invite.personalNote)}</p><p><b>How to set up`);
     }
-    await sendEmail(contact.email, `${businessName}: your InnoVend client portal invite`, html);
+    const subject = kind === 'admin' ? 'You have been added as an InnoVend admin' : `${businessName}: your InnoVend client portal invite`;
+    await sendEmail(contact.email, subject, html);
     emailSent = true;
   } catch (e) {
     console.error('Invite email failed', e);
     emailError = e.message;
   }
   await inviteRef.update({ emailStatus: emailSent ? 'sent' : 'failed', emailError: emailError || null });
-  await logActivity('invite_created', `Onboarding invite sent to ${contact.firstName} ${contact.lastName} (${businessName})`, { inviteId: inviteRef.id, businessId });
+  await logActivity(kind === 'admin' ? 'admin_invite_created' : 'invite_created',
+    `${kind === 'admin' ? 'Admin' : 'Onboarding'} invite created for ${contact.firstName} ${contact.lastName} (${kind === 'admin' ? contact.email : businessName})`,
+    { inviteId: inviteRef.id, businessId: businessId || null });
+  if (kind === 'admin') {
+    notifyAdmins('Security: new admin invite created - InnoVend', 'A new admin invite was created', [
+      ['Invited', `${contact.firstName} ${contact.lastName}`],
+      ['Email', contact.email],
+      ['Created by', invite.createdByName || context.auth.uid],
+    ], '<p>If you did not expect this, cancel the invite from the Onboarding tab right away.</p>').catch(() => {});
+  }
 
   return {
     success: true,
     inviteId: inviteRef.id,
+    kind,
     businessId,
     machineIds,
-    accessCode,
     link,
+    linkDelivery,
     emailSent,
-    emailError: emailSent ? null : 'The invite was saved but the email did not send. Copy the link below and send it yourself, or press Resend later.',
-    smsText: smsText(invite, accessCode),
+    emailError: emailSent ? null : (linkDelivery === 'email'
+      ? 'The invite was saved but the email did not send. Copy the link below and send it yourself, or press Resend later.'
+      : 'The invite was saved but the heads up email did not send. The link still works: send it below. Their activation code is emailed when they open it, so email must be working.'),
+    smsText: smsText(invite, link),
     expiresAt: invite.expiresAt.toDate().toISOString(),
   };
 });
@@ -420,15 +484,19 @@ exports.resendOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   const snap = await ref.get();
   if (!snap.exists) throw new HttpsError('not-found', 'Invite not found.');
   const invite = snap.data();
-  if (invite.status === 'completed') throw new HttpsError('failed-precondition', 'This client already finished onboarding.');
+  if (invite.status === 'completed') throw new HttpsError('failed-precondition', 'This person already finished setup.');
 
   const token = crypto.randomBytes(24).toString('base64url');
-  const accessCode = makeAccessCode();
-  const codeInEmail = (data.codeDelivery || invite.codeDelivery) === 'email';
+  const linkDelivery = (data.linkDelivery || invite.linkDelivery) === 'email' ? 'email' : 'me';
   const update = {
     tokenHash: sha256(token),
-    codeHash: sha256(accessCode),
-    codeDelivery: codeInEmail ? 'email' : 'text',
+    codeHash: '',
+    sessionHash: '',
+    codeExpiresAt: null,
+    sessionExpiresAt: null,
+    codeSends: 0,
+    linkDelivery,
+    codeDelivery: 'email-on-open',
     codeAttempts: 0,
     status: 'sent',
     expiresAt: Timestamp.fromDate(new Date(Date.now() + INVITE_TTL_DAYS * 86400000)),
@@ -437,16 +505,18 @@ exports.resendOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   };
   await ref.update(update);
   const link = inviteLink(ref.id, token);
+  const fresh = { ...invite, linkDelivery };
   let emailSent = false;
   try {
-    await sendEmail(invite.email, `${invite.businessName}: your new InnoVend portal link`, inviteEmailHtml(invite, link, codeInEmail, accessCode));
+    const subject = invite.kind === 'admin' ? 'Your new InnoVend admin setup link' : `${invite.businessName}: your new InnoVend portal link`;
+    await sendEmail(invite.email, subject, inviteEmailHtml(fresh, link));
     emailSent = true;
   } catch (e) {
     console.error('Resend invite email failed', e);
   }
   await ref.update({ emailStatus: emailSent ? 'sent' : 'failed' });
-  await logActivity('invite_resent', `New invite link and code issued for ${invite.email}`, { inviteId: ref.id });
-  return { success: true, accessCode, link, emailSent, smsText: smsText(invite, accessCode) };
+  await logActivity('invite_resent', `New one time link issued for ${invite.email}`, { inviteId: ref.id });
+  return { success: true, kind: invite.kind || 'client', link, linkDelivery, emailSent, smsText: smsText(fresh, link), expiresAt: update.expiresAt.toDate().toISOString() };
 });
 
 exports.revokeOnboardingInvite = functions.https.onCall(async (data, context) => {
@@ -455,7 +525,7 @@ exports.revokeOnboardingInvite = functions.https.onCall(async (data, context) =>
   const snap = await ref.get();
   if (!snap.exists) throw new HttpsError('not-found', 'Invite not found.');
   if (snap.data().status === 'completed') throw new HttpsError('failed-precondition', 'Already completed. Disable the client account instead.');
-  await ref.update({ status: 'revoked', tokenHash: '', codeHash: '', updatedAt: FieldValue.serverTimestamp() });
+  await ref.update({ status: 'revoked', tokenHash: '', codeHash: '', sessionHash: '', updatedAt: FieldValue.serverTimestamp() });
   await logActivity('invite_revoked', `Invite for ${snap.data().email} cancelled`, { inviteId: ref.id });
   return { success: true };
 });
@@ -495,43 +565,105 @@ exports.sendClientPasswordSetup = withEmail.https.onCall(async (data, context) =
 // Public: client accepts the invite
 // ---------------------------------------------------------------------------
 
+/** Preview only. Safe for link scanners: it changes nothing. */
 exports.getOnboardingInvite = functions.https.onCall(async (data) => {
-  const { ref, invite } = await loadInviteByParam(data.invite);
-  if (invite.status === 'sent') {
-    await ref.update({ status: 'opened', openedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
-  }
+  const { invite } = await loadInviteByParam(data.invite);
+  requireUnopened(invite);
   return {
+    kind: invite.kind || 'client',
     firstName: invite.firstName,
-    lastName: invite.lastName,
-    businessName: invite.businessName,
+    businessName: invite.kind === 'admin' ? '' : invite.businessName,
     emailMasked: maskEmail(invite.email),
-    phoneLast4: (invite.phone || '').slice(-4),
-    codeDelivery: invite.codeDelivery,
     expiresAt: invite.expiresAt.toDate().toISOString(),
-    attemptsLeft: MAX_CODE_ATTEMPTS - (invite.codeAttempts || 0),
   };
+});
+
+/** "Start setup": burns the link, opens a session tied to this tab and emails a fresh activation code. */
+exports.startOnboardingSession = withEmail.https.onCall(async (data) => {
+  const { ref, invite } = await loadInviteByParam(data.invite);
+  const sessionToken = crypto.randomBytes(24).toString('base64url');
+  const code = makeEmailCode();
+  const now = Date.now();
+  await db.runTransaction(async (tx) => {
+    const fresh = (await tx.get(ref)).data();
+    requireUnopened(fresh);
+    tx.update(ref, {
+      status: 'opened',
+      openedAt: FieldValue.serverTimestamp(),
+      sessionHash: sha256(sessionToken),
+      sessionExpiresAt: Timestamp.fromDate(new Date(now + SESSION_TTL_MIN * 60000)),
+      codeHash: sha256(code),
+      codeExpiresAt: Timestamp.fromDate(new Date(now + CODE_TTL_MIN * 60000)),
+      codeAttempts: 0,
+      codeSends: 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  try {
+    await sendEmail(invite.email, `Your InnoVend activation code: ${code}`, codeEmailHtml(invite, code));
+  } catch (e) {
+    // Do not burn the link if we could not deliver the code.
+    console.error('Activation code email failed', e);
+    await ref.update({ status: 'sent', sessionHash: '', codeHash: '', updatedAt: FieldValue.serverTimestamp() });
+    throw new HttpsError('unavailable', 'We could not email your activation code just now. Your link still works: please try again in a few minutes.');
+  }
+  await logActivity('invite_opened', `${invite.email} opened their one time setup link`, { inviteId: ref.id });
+  return {
+    sessionToken,
+    kind: invite.kind || 'client',
+    firstName: invite.firstName,
+    businessName: invite.kind === 'admin' ? '' : invite.businessName,
+    emailMasked: maskEmail(invite.email),
+    codeMinutes: CODE_TTL_MIN,
+    sessionMinutes: SESSION_TTL_MIN,
+    attemptsLeft: MAX_CODE_ATTEMPTS,
+    sendsLeft: MAX_CODE_SENDS - 1,
+  };
+});
+
+/** Same tab only: email a new code (old one stops working). */
+exports.resendOnboardingCode = withEmail.https.onCall(async (data) => {
+  const { ref, invite } = await loadInviteByParam(data.invite);
+  requireSession(invite, data.sessionToken);
+  if (invite.status !== 'opened') throw new HttpsError('failed-precondition', 'Your code was already accepted.');
+  if ((invite.codeSends || 0) >= MAX_CODE_SENDS) {
+    throw new HttpsError('resource-exhausted', 'No more new codes for this link. Please check your spam folder, or ask InnoVend to resend your invite.');
+  }
+  const code = makeEmailCode();
+  await ref.update({
+    codeHash: sha256(code),
+    codeExpiresAt: Timestamp.fromDate(new Date(Date.now() + CODE_TTL_MIN * 60000)),
+    codeSends: FieldValue.increment(1),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await sendEmail(invite.email, `Your InnoVend activation code: ${code}`, codeEmailHtml(invite, code));
+  return { success: true, sendsLeft: MAX_CODE_SENDS - (invite.codeSends || 0) - 1 };
 });
 
 exports.verifyOnboardingCode = functions.https.onCall(async (data) => {
   const { ref, invite } = await loadInviteByParam(data.invite);
-  await checkAccessCode(ref, invite, data.accessCode);
+  requireSession(invite, data.sessionToken);
   if (invite.status !== 'verified') {
-    await ref.update({ status: 'verified', verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    await checkAccessCode(ref, invite, data.accessCode);
+    await ref.update({ status: 'verified', codeHash: '', verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   }
   return {
     success: true,
+    kind: invite.kind || 'client',
     email: invite.email,
     firstName: invite.firstName,
     lastName: invite.lastName,
     phone: invite.phone,
     title: invite.title || '',
-    businessName: invite.businessName,
+    businessName: invite.kind === 'admin' ? '' : invite.businessName,
   };
 });
 
 exports.completeOnboarding = withEmail.https.onCall(async (data) => {
   const { ref, invite, inviteId } = await loadInviteByParam(data.invite);
-  await checkAccessCode(ref, invite, data.accessCode);
+  requireSession(invite, data.sessionToken);
+  if (invite.status !== 'verified') throw new HttpsError('failed-precondition', 'Please enter your activation code first.');
+  const isAdminInvite = invite.kind === 'admin';
 
   const password = String(data.password || '');
   if (password.length < 10 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
@@ -548,7 +680,7 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(ref);
     const s = fresh.data().status;
-    if (s === 'completed' || s === 'completing') throw new HttpsError('already-exists', 'This invite is already being used.');
+    if (s !== 'verified') throw new HttpsError('already-exists', 'This invite is already being used.');
     tx.update(ref, { status: 'completing', updatedAt: FieldValue.serverTimestamp() });
   });
 
@@ -581,10 +713,10 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
     phone,
     title: clean(data.title, 80) || invite.title || '',
     username: invite.email.split('@')[0],
-    businessId: invite.businessId,
-    businessName: invite.businessName,
-    machineId: invite.machineIds && invite.machineIds.length ? invite.machineIds[0] : null,
-    role: 'client',
+    businessId: isAdminInvite ? null : invite.businessId,
+    businessName: isAdminInvite ? null : invite.businessName,
+    machineId: !isAdminInvite && invite.machineIds && invite.machineIds.length ? invite.machineIds[0] : null,
+    role: isAdminInvite ? 'admin' : 'client',
     status: 'active',
     onboardedVia: inviteId,
     termsAcceptedAt: FieldValue.serverTimestamp(),
@@ -592,13 +724,18 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
-  batch.update(db.collection('businesses').doc(invite.businessId), {
-    users: FieldValue.arrayUnion(userRecord.uid),
-    primaryContactUserId: userRecord.uid,
-    status: 'active',
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  for (const machineId of invite.machineIds || []) {
+  if (!isAdminInvite && invite.businessId) {
+    const bizSnap = await db.collection('businesses').doc(invite.businessId).get();
+    const biz = bizSnap.exists ? bizSnap.data() : {};
+    batch.update(db.collection('businesses').doc(invite.businessId), {
+      users: FieldValue.arrayUnion(userRecord.uid),
+      // keep an existing primary contact when adding another person to the business
+      primaryContactUserId: biz.primaryContactUserId || userRecord.uid,
+      status: 'active',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+  for (const machineId of isAdminInvite ? [] : (invite.machineIds || [])) {
     batch.update(db.collection('machines').doc(machineId), {
       assignedUsers: FieldValue.arrayUnion(userRecord.uid),
       primaryContact: userRecord.uid,
@@ -611,9 +748,28 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
     uid: userRecord.uid,
     tokenHash: '',
     codeHash: '',
+    sessionHash: '',
     updatedAt: FieldValue.serverTimestamp(),
   });
   await batch.commit();
+
+  if (isAdminInvite) {
+    await logActivity('admin_onboarded', `${firstName} ${lastName} finished admin setup`, { uid: userRecord.uid, inviteId });
+    await Promise.allSettled([
+      sendEmail(invite.email, 'Your InnoVend admin account is ready', layout(`Welcome, ${firstName}!`, `
+        <p>Your InnoVend admin account is set up.</p>
+        <p>To sign in, open the admin portal below and use <b>${esc(invite.email)}</b> with the password you just created. Each time, we also email you a 6 digit sign in code.</p>
+        <p>Keep the admin portal address private. If you ever forget your password, use <b>Forgot Password</b> on the Log In screen at innovend.net.</p>`,
+      { url: `${SITE_URL}/admin-access-secure-portal`, label: 'Open the admin portal' })),
+      notifyAdmins(`Security: new admin account - InnoVend`, 'A new admin finished setup', [
+        ['Admin', `${firstName} ${lastName}`],
+        ['Email', invite.email],
+        ['Invited by', invite.createdByName || ''],
+      ], '<p>If you did not expect this, open the admin portal and change their role right away.</p>'),
+    ]);
+    return { success: true, email: invite.email, kind: 'admin' };
+  }
+
   await logActivity('client_onboarded', `${firstName} ${lastName} (${invite.businessName}) finished onboarding`, { uid: userRecord.uid, inviteId, businessId: invite.businessId });
 
   // Emails are best effort; the account is already created.
@@ -638,7 +794,7 @@ exports.completeOnboarding = withEmail.https.onCall(async (data) => {
     ]),
   ]);
 
-  return { success: true, email: invite.email };
+  return { success: true, email: invite.email, kind: 'client' };
 });
 
 // ---------------------------------------------------------------------------

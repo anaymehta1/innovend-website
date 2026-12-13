@@ -172,7 +172,7 @@ export default function AdminPortal({ onExit }) {
             <p className="text-sm text-gray-400">Signed in as {userProfile?.email || user?.email}</p>
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => setWizard({})} className="flex-1 sm:flex-none" data-testid="onboard-button"><UserPlus className="w-4 h-4" /> Onboard client</Button>
+            <Button onClick={() => setWizard({})} className="flex-1 sm:flex-none" data-testid="onboard-button"><UserPlus className="w-4 h-4" /> Onboard</Button>
             <Button variant="secondary" onClick={async () => { await signOut(); onExit && onExit(); }} title="Sign out"><LogOut className="w-4 h-4" /></Button>
           </div>
         </div>
@@ -369,7 +369,7 @@ function OverviewTab({ users, businesses, machines, invites, leads, clientReques
           {pendingInvites.slice(0, 5).map((i) => (
             <Row key={i.id} onClick={() => setTab('onboarding')}>
               <UserPlus className="w-4 h-4 text-purple-300 hidden sm:block" />
-              <div className="flex-1"><p className="font-semibold">{i.firstName} {i.lastName}</p><p className="text-xs text-gray-500">{i.businessName} · invited {timeAgo(i.createdAt)}</p></div>
+              <div className="flex-1"><p className="font-semibold">{i.firstName} {i.lastName}</p><p className="text-xs text-gray-500">{i.kind === 'admin' ? 'Admin invite' : i.businessName} · invited {timeAgo(i.createdAt)}</p></div>
               <StatusBadge status={i.status} />
             </Row>
           ))}
@@ -388,14 +388,14 @@ function OverviewTab({ users, businesses, machines, invites, leads, clientReques
       </div>
 
       <Card className="p-4">
-        <h3 className="font-bold mb-2">Quick start: onboard a client in 4 steps</h3>
+        <h3 className="font-bold mb-2">Quick start: add anyone in 4 steps</h3>
         <ol className="text-sm text-gray-300 list-decimal pl-5 space-y-1">
-          <li>Tap <b>Onboard client</b> and enter their name, email and mobile number.</li>
-          <li>Pick or create their business, and add the machine if it is already planned.</li>
-          <li>Create the invite. They get an email with a secure link.</li>
-          <li>Tap <b>Text the code</b> to send their access code. You get an email when they finish.</li>
+          <li>Tap <b>Onboard</b> and pick who: a new client business, another person at a client, or an admin.</li>
+          <li>Enter their name, email and mobile number (and the business and machine for clients).</li>
+          <li>Create the invite, then tap <b>Text the link</b> to send their one time link.</li>
+          <li>They tap Start, enter the code we email them on that same page, and set a password. You get an email when they finish.</li>
         </ol>
-        <Button className="mt-3" onClick={() => setWizard({})}><UserPlus className="w-4 h-4" /> Onboard client</Button>
+        <Button className="mt-3" onClick={() => setWizard({})}><UserPlus className="w-4 h-4" /> Onboard</Button>
       </Card>
     </div>
   );
@@ -418,7 +418,7 @@ function OnboardingTab({ invites, setWizard, flash }) {
     setBusy(inv.id); setError('');
     try {
       const res = await call('resendOnboardingInvite')({ inviteId: inv.id });
-      setResult({ ...res.data, contact: inv, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() });
+      setResult({ ...res.data, contact: inv });
     } catch (e) { setError(friendlyError(e)); } finally { setBusy(''); }
   };
   const revoke = async (inv) => {
@@ -431,7 +431,7 @@ function OnboardingTab({ invites, setWizard, flash }) {
     const idx = order.indexOf(s === 'completing' ? 'verified' : s);
     return (
       <div className="flex items-center gap-1 text-[11px] text-gray-500">
-        {['Emailed', 'Opened', 'Code OK', 'Done'].map((l, i) => (
+        {['Sent', 'Opened', 'Code OK', 'Done'].map((l, i) => (
           <span key={l} className={cx('px-1.5 py-0.5 rounded', idx >= i ? 'bg-blue-500/20 text-blue-200' : 'bg-slate-800')}>{l}</span>
         ))}
       </div>
@@ -440,26 +440,28 @@ function OnboardingTab({ invites, setWizard, flash }) {
 
   return (
     <div>
-      <SectionHeader title="Client onboarding" count={list.length}>
+      <SectionHeader title="Onboarding" count={list.length}>
         <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="!w-auto !py-2 text-sm">
           <option value="open">Open invites</option>
           <option value="completed">Completed</option>
           <option value="revoked">Cancelled</option>
           <option value="all">All</option>
         </Select>
-        <Button onClick={() => setWizard({})}><UserPlus className="w-4 h-4" /> Onboard client</Button>
+        <Button onClick={() => setWizard({})}><UserPlus className="w-4 h-4" /> Onboard</Button>
+        <Button variant="secondary" onClick={() => setWizard({ kind: 'admin' })} data-testid="add-admin"><Shield className="w-4 h-4" /> Add admin</Button>
       </SectionHeader>
       <ErrorNote>{error}</ErrorNote>
       <LoadState source={invites}>
         <Card>
-          {list.length === 0 && <Empty icon={UserPlus} title={filter === 'open' ? 'No open invites' : 'Nothing here'} text="Tap Onboard client to invite a business to their portal." />}
+          {list.length === 0 && <Empty icon={UserPlus} title={filter === 'open' ? 'No open invites' : 'Nothing here'} text="Tap Onboard to invite a client, another person at a client, or an admin." />}
           {list.map((inv) => (
             <div key={inv.id} className="p-4 border-b border-gray-700/60 last:border-0">
               <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
                 <div>
-                  <p className="font-semibold">{inv.firstName} {inv.lastName} <span className="text-gray-500 font-normal">· {inv.businessName}</span></p>
+                  <p className="font-semibold">{inv.firstName} {inv.lastName} <span className="text-gray-500 font-normal">· {inv.kind === 'admin' ? 'Admin' : inv.businessName}</span></p>
                   <p className="text-xs text-gray-500">{inv.email} · {fmtPhone(inv.phone)} · sent {timeAgo(inv.createdAt)}{inv.sentCount > 1 ? ` (${inv.sentCount}x)` : ''} · expires {fmtDate(inv.expiresAt)}</p>
                   {inv.emailStatus === 'failed' && <p className="text-xs text-red-300 mt-1">Email failed to send. Press Resend, or copy the link after resending.</p>}
+                  {inv.status === 'opened' && <p className="text-xs text-yellow-300 mt-1">They opened the link but have not entered the code. If they left the page, press Resend to give them a new link.</p>}
                   <div className="mt-2">{steps(inv.status)}</div>
                 </div>
                 <div className="flex flex-wrap gap-2 items-center">
@@ -470,7 +472,7 @@ function OnboardingTab({ invites, setWizard, flash }) {
                       <ConfirmButton label="Cancel" icon={Ban} onConfirm={() => revoke(inv)} />
                     </>
                   )}
-                  {inv.status === 'revoked' && <Button variant="secondary" onClick={() => setWizard({ firstName: inv.firstName, lastName: inv.lastName, email: inv.email, phone: inv.phone, businessId: inv.businessId })}>Invite again</Button>}
+                  {inv.status === 'revoked' && <Button variant="secondary" onClick={() => setWizard({ kind: inv.kind, firstName: inv.firstName, lastName: inv.lastName, email: inv.email, phone: inv.phone, businessId: inv.businessId || '' })}>Invite again</Button>}
                 </div>
               </div>
             </div>
@@ -478,7 +480,7 @@ function OnboardingTab({ invites, setWizard, flash }) {
         </Card>
       </LoadState>
       {result && (
-        <Modal title="New link and code issued" onClose={() => setResult(null)}>
+        <Modal title="New one time link issued" onClose={() => setResult(null)}>
           <InviteResult result={result} contact={result.contact} onClose={() => setResult(null)} />
         </Modal>
       )}
@@ -1415,7 +1417,7 @@ function CreateCodeModal({ onClose, flash }) {
     try { await call('createClientCode')({ ...f, expiresAt: f.expiresAt || null }); flash('Code created'); onClose(); } catch (e) { setError(friendlyError(e)); } finally { setSaving(false); }
   };
   return (
-    <Modal title="New client code" subtitle="Tip: Onboard client is easier and more secure." onClose={onClose}
+    <Modal title="New client code" subtitle="Tip: the Onboard button is easier and more secure." onClose={onClose}
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={save} loading={saving}>Create</Button></>}>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Code" className="col-span-2"><Input value={f.code} onChange={set('code')} className="font-mono" /></Field>
