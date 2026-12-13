@@ -117,10 +117,10 @@ export function AdminDocuments({ businessId, businessName, me, flash }) {
         </Field>
         <Field label="Title"><Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Placement Agreement (signed)" data-testid="doc-title" /></Field>
         <Field label="Type"><Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{DOC_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</Select></Field>
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" checked={f.visibleToClient} onChange={(e) => setF({ ...f, visibleToClient: e.target.checked })} />
-          Client can see and download it in their portal
-        </label>
+        <div className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input id="doc-visible" type="checkbox" className="cursor-pointer" checked={f.visibleToClient} onChange={(e) => setF({ ...f, visibleToClient: e.target.checked })} />
+          <label htmlFor="doc-visible" className="cursor-pointer">Client can see and download it in their portal</label>
+        </div>
         <ErrorNote>{error}</ErrorNote>
         <Button variant="secondary" onClick={upload} loading={uploading} className="sm:col-span-2" data-testid="doc-upload"><Upload className="w-4 h-4" /> Upload</Button>
       </div>

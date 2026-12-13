@@ -245,15 +245,15 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
             <PasswordChecklist password={pw} />
           </Field>
           <Field label="Confirm password"><Input type={showPw ? 'text' : 'password'} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" name="confirm-password" /></Field>
-          <label className="flex gap-3 text-sm items-start">
-            <input type="checkbox" className="mt-1 w-4 h-4" checked={terms} onChange={(e) => setTerms(e.target.checked)} name="terms" />
-            <span>I agree to the InnoVend <button type="button" className="text-blue-300 underline" onClick={onShowTerms}>Terms of Service</button> and <button type="button" className="text-blue-300 underline" onClick={onShowPrivacy}>Privacy Policy</button>{isAdmin ? ', and I will keep my admin login private.' : `, and I am authorized to manage this account for ${details.businessName}.`}</span>
-          </label>
+          <div className="flex gap-3 text-sm items-start">
+            <input id="welcome-terms" type="checkbox" className="mt-1 w-4 h-4 flex-shrink-0 cursor-pointer" checked={terms} onChange={(e) => setTerms(e.target.checked)} name="terms" />
+            <p><label htmlFor="welcome-terms" className="cursor-pointer">I agree to the InnoVend</label> <button type="button" className="text-blue-300 underline" onClick={onShowTerms}>Terms of Service</button> <label htmlFor="welcome-terms" className="cursor-pointer">and</label> <button type="button" className="text-blue-300 underline" onClick={onShowPrivacy}>Privacy Policy</button><label htmlFor="welcome-terms" className="cursor-pointer">{isAdmin ? ', and I will keep my admin login private.' : `, and I am authorized to manage this account for ${details.businessName}.`}</label></p>
+          </div>
           {!isAdmin && (
-            <label className="flex gap-3 text-sm items-start">
-              <input type="checkbox" className="mt-1 w-4 h-4" checked={emailUpdates} onChange={(e) => setEmailUpdates(e.target.checked)} />
-              <span className="text-gray-400">Email me about restocks and service updates.</span>
-            </label>
+            <div className="flex gap-3 text-sm items-start">
+              <input id="welcome-updates" type="checkbox" className="mt-1 w-4 h-4 flex-shrink-0 cursor-pointer" checked={emailUpdates} onChange={(e) => setEmailUpdates(e.target.checked)} />
+              <p><label htmlFor="welcome-updates" className="cursor-pointer text-gray-400">Email me about restocks and service updates.</label></p>
+            </div>
           )}
           <ErrorNote>{error}</ErrorNote>
           <Button type="submit" className="w-full" loading={busy}><KeyRound className="w-4 h-4" /> {isAdmin ? 'Create my admin account' : 'Create my portal'}</Button>

@@ -14,7 +14,7 @@ const INCLUDED = [
   { icon: Zap, text: 'Machine and installation at no cost' },
   { icon: Truck, text: 'Restocking on a schedule that fits you' },
   { icon: Wrench, text: 'Cleaning, repairs and refunds handled' },
-  { icon: CreditCard, text: 'Card and mobile pay on every machine' },
+  { icon: CreditCard, text: 'Cash, card and mobile pay accepted' },
   { icon: Settings2, text: 'A product mix you help choose' },
 ];
 
@@ -50,7 +50,7 @@ const MACHINES = [
   { icon: CupSoda, name: 'Drink Machines', text: 'Cold drink elevator machine with 36 selections and 216 items.', specs: ['7" touchscreen', 'Pre-cool storage area', 'UVend sanitization', '36 product selections'] },
   { icon: Package, name: 'Combo Machines', text: 'MarketOne 5 Wide Combo with snacks and drinks in one cabinet.', specs: ['7" touchscreen', 'Snacks and drinks', 'Anti-fog heated glass', '38 product selections'] },
   { icon: Coffee, name: 'Coffee Machines', text: 'Fresh brew coffee machine with 34 drink options.', specs: ['Fresh brew technology', 'Coffee, cappuccino and espresso', 'Hot chocolate and tea', 'UVend sanitization'] },
-  { icon: Sun, name: 'Outdoor Machines', text: 'Weather ready machines for pools, sports fields and outdoor common areas.', specs: ['Weather ready cabinet', 'Cashless and card payments', 'Snacks, drinks or combo', 'Built for pools and fields'] },
+  { icon: Sun, name: 'Outdoor Machines', text: 'Weather ready machines for pools, sports fields and outdoor common areas.', specs: ['Weather ready cabinet', 'Cash, card and mobile pay', 'Snacks, drinks or combo', 'Built for pools and fields'] },
   { icon: Dumbbell, name: 'Specialty Machines', text: 'For fitness centers, laundromats, car washes and other unique spaces.', specs: ['Fitness and wellness products', 'Laundry supplies', 'School supplies', 'PPE options'] },
 ];
 
@@ -68,9 +68,9 @@ const FAQS = [
   { q: 'How does InnoVend make money?', a: 'We buy products wholesale and sell them through the machine. Sales cover our costs, so there is nothing to bill you.' },
   { q: 'What areas do you serve?', a: 'Montgomery County, Maryland, including Rockville, Gaithersburg, Bethesda, Germantown, Potomac and North Potomac.' },
   { q: 'What kinds of places is this a good fit for?', a: 'Anywhere people wait, work out, work or gather: offices, gyms, pools, salons, hotels, apartment buildings, HOA clubhouses, laundromats, schools, medical offices and car washes.' },
-  { q: 'Can I choose what goes in the machine?', a: 'Yes. We set the mix with you based on your space and your people, and we adjust it over time based on what sells.' },
+  { q: 'Can I choose what goes in the machine?', a: 'Yes. We set the mix with you based on your space and your people, and we keep adjusting it based on what your community enjoys.' },
   { q: 'Who handles restocking, cleaning and repairs?', a: 'We do, all of it. If a machine has a problem, report it and we respond within 3 business days, with machine down issues handled first.' },
-  { q: 'What payment methods do the machines take?', a: 'Our machines take credit and debit cards and contactless mobile payments like Apple Pay and Google Pay.' },
+  { q: 'What payment methods do the machines take?', a: 'Cash and coins, credit and debit cards, and contactless mobile payments like Apple Pay and Google Pay.' },
   { q: 'What happens if it is not a good fit?', a: 'Love it, or we pick it up. Let us know and we will schedule a time to remove the machine.' },
   { q: 'How do I get started?', a: 'Tap Request a Machine and fill out the short form. We review every request and reach out within 3 business days.' },
 ];
@@ -203,7 +203,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
             <div className="mt-6 space-y-5 text-lg leading-relaxed text-slate-400">
               <p>InnoVend LLC places and maintains modern vending machines at businesses and communities throughout Montgomery County, Maryland. We are based in North Potomac.</p>
               <p>Our goal is simple: give your customers, members and employees easy access to snacks and drinks they love, and make your space better, all at zero cost to you.</p>
-              <p>Touchscreen machines with UV sanitization and cashless payments bring real convenience to every location. We handle everything from installation to restocking, so you can focus on running your business.</p>
+              <p>Touchscreen machines with UV sanitization and easy payment options, from coins to Apple Pay, bring real convenience to every location. We handle everything from installation to restocking, so you can focus on running your business.</p>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-4">

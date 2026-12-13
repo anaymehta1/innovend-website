@@ -72,7 +72,12 @@ async function adminLogin(page) {
   await p.click('nav button:has-text("Request a Machine")');
   await p.waitForSelector('[data-testid=service-request-modal]');
   await p.fill('[data-testid=service-request-modal] input[type=email]', 'lead@gym.test');
-  await p.check('[data-testid=service-request-modal] input[type=checkbox]');
+  const cb = '[data-testid=service-request-modal] input[type=checkbox]';
+  const row = await p.locator(cb).locator('xpath=..').boundingBox();
+  await p.mouse.click(row.x + row.width - 4, row.y + row.height / 2);
+  check('blank space on the checkbox row does not tick it', !(await p.isChecked(cb)));
+  await p.click('[data-testid=service-request-modal] label:has-text("I have read and agree")');
+  check('clicking the words ticks it', await p.isChecked(cb));
   await p.click('[data-testid=sr-next-1]');
   const m = '[data-testid=service-request-modal]';
   await p.fill(`${m} input[autocomplete=given-name]`, 'Lena');

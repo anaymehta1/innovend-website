@@ -132,10 +132,11 @@ export default function ServiceRequestModal({ onClose, onShowTerms, onSubmitted 
   );
 
   const terms = (k, text) => (
-    <label className="flex items-start gap-3 text-sm text-slate-300">
-      <input type="checkbox" checked={f[k]} onChange={(e) => set(k, e.target.checked)} className="mt-1 h-4 w-4 accent-cyan-400" />
-      <span>{text}{' '}<button type="button" onClick={onShowTerms} className="text-cyan-300 underline-offset-2 hover:underline">Terms and Conditions</button>.</span>
-    </label>
+    // Only the box and the words toggle it; empty space on the row does not.
+    <div className="flex items-start gap-3 text-sm text-slate-300">
+      <input id={id(k)} type="checkbox" checked={f[k]} onChange={(e) => set(k, e.target.checked)} className="mt-1 h-4 w-4 flex-shrink-0 cursor-pointer accent-cyan-400" />
+      <p><label htmlFor={id(k)} className="cursor-pointer">{text}</label>{' '}<button type="button" onClick={onShowTerms} className="text-cyan-300 underline-offset-2 hover:underline">Terms and Conditions</button>.</p>
+    </div>
   );
 
   const STEPS = ['Email', 'Your details', 'Extras', 'Review'];
