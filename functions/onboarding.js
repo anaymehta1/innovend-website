@@ -957,19 +957,159 @@ exports.onClientRequestUpdated = withEmail.firestore
   });
 
 /** New portal account created through the old client code signup. */
+// ---------------------------------------------------------------------------
+// E-signature: a client signs a shared PDF in the portal
+// ---------------------------------------------------------------------------
+
+function easternTime(d) {
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'long' });
+}
+
+/**
+ * Client signs a document that an admin marked "needs signature".
+ * Records typed name, time, IP, browser and a SHA-256 of the original PDF, then stores a signed
+ * copy (original pages + a signature certificate page) in the vault and emails both sides.
+ */
+exports.signClientDocument = withEmail.https.onCall(async (data, context) => {
+  if (!context.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
+  const typedName = clean(data.typedName, 100);
+  if (typedName.length < 3 || !/\s/.test(typedName)) throw new HttpsError('invalid-argument', 'Please type your full name (first and last).');
+  if (data.agree !== true) throw new HttpsError('invalid-argument', 'Please tick the box to agree.');
+
+  const userSnap = await db.collection('users').doc(context.auth.uid).get();
+  const user = userSnap.exists ? userSnap.data() : null;
+  if (!user || !user.businessId || user.status === 'disabled') throw new HttpsError('permission-denied', 'Your account is not linked to a business.');
+
+  const ref = db.collection('clientDocuments').doc(clean(data.docId, 60));
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Document not found.');
+  const d = snap.data();
+  if (d.businessId !== user.businessId || !d.visibleToClient) throw new HttpsError('permission-denied', 'You cannot sign this document.');
+  if (!d.signatureRequired) throw new HttpsError('failed-precondition', 'This document does not need a signature.');
+  if (d.signatureStatus === 'signed') throw new HttpsError('already-exists', 'This document was already signed.');
+
+  // Claim it so a double tap cannot sign twice.
+  await db.runTransaction(async (tx) => {
+    const fresh = (await tx.get(ref)).data();
+    if (fresh.signatureStatus === 'signed' || fresh.signatureStatus === 'signing') throw new HttpsError('already-exists', 'This document is already being signed.');
+    tx.update(ref, { signatureStatus: 'signing' });
+  });
+
+  try {
+    const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+    let bucketName = '';
+    try { bucketName = JSON.parse(process.env.FIREBASE_CONFIG || '{}').storageBucket || ''; } catch (e) { bucketName = ''; }
+    const bucket = admin.storage().bucket(bucketName || 'innovend-980b3.firebasestorage.app');
+    const [original] = await bucket.file(d.storagePath).download();
+    const pdfHash = crypto.createHash('sha256').update(original).digest('hex');
+    const now = new Date();
+    const ip = (context.rawRequest && (context.rawRequest.headers['x-forwarded-for'] || '').split(',')[0].trim()) || (context.rawRequest && context.rawRequest.ip) || 'unknown';
+    const userAgent = clean(context.rawRequest && context.rawRequest.headers['user-agent'], 300) || 'unknown';
+
+    let pdf;
+    let attached = true;
+    try {
+      pdf = await PDFDocument.load(original, { ignoreEncryption: true });
+    } catch (e) {
+      // Unreadable or unusual PDF: still issue a certificate (tied to the original by its hash).
+      console.warn('Could not open original PDF, issuing certificate only', e.message);
+      pdf = await PDFDocument.create();
+      attached = false;
+    }
+    const page = pdf.addPage([612, 792]);
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+    const script = await pdf.embedFont(StandardFonts.TimesRomanItalic);
+    let y = 730;
+    const line = (text, opts = {}) => {
+      const f = opts.bold ? bold : font;
+      const size = opts.size || 11;
+      const words = String(text).split(' ');
+      let cur = '';
+      const flush = () => { page.drawText(cur, { x: 60, y, size, font: f, color: rgb(0.1, 0.1, 0.15) }); y -= size + 6; cur = ''; };
+      words.forEach((w) => { const next = cur ? `${cur} ${w}` : w; if (f.widthOfTextAtSize(next, size) > 490) flush(); cur = cur ? `${cur} ${w}` : w; });
+      if (cur) flush();
+    };
+    line('Electronic Signature Certificate', { bold: true, size: 18 });
+    y -= 6;
+    line(`Document: ${d.title}`);
+    line(`Business: ${d.businessName || ''}`);
+    y -= 8;
+    page.drawText(typedName, { x: 60, y: y - 10, size: 28, font: script, color: rgb(0.05, 0.15, 0.45) });
+    y -= 50;
+    page.drawLine({ start: { x: 60, y: y + 30 }, end: { x: 360, y: y + 30 }, thickness: 0.8, color: rgb(0.4, 0.4, 0.45) });
+    line(`Signed by: ${typedName} (${user.email})`, { bold: true });
+    line(`Signed on: ${easternTime(now)}`);
+    line(`IP address: ${ip}`);
+    line(`Browser: ${userAgent}`);
+    line(`Original document SHA-256: ${pdfHash}`, { size: 9 });
+    if (!attached) line(`The original file "${d.fileName || d.title}" is stored separately in the InnoVend portal and matches the hash above.`, { size: 9 });
+    y -= 8;
+    line(`By typing their name and selecting "Sign", the signer agreed to the document above and confirmed they are authorized to sign for ${d.businessName || 'the business'}. Signed electronically through the InnoVend client portal (innovend.net).`, { size: 10 });
+
+    const signedBytes = await pdf.save();
+    const signedPath = d.storagePath.replace(/\.pdf$/i, '') + `_signed_${now.getTime()}.pdf`;
+    const token = crypto.randomUUID();
+    await bucket.file(signedPath).save(Buffer.from(signedBytes), {
+      contentType: 'application/pdf',
+      metadata: { metadata: { firebaseStorageDownloadTokens: token } },
+    });
+    const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(signedPath)}?alt=media&token=${token}`;
+
+    const signature = { typedName, uid: context.auth.uid, email: user.email, ip, userAgent, pdfSha256: pdfHash, signedAt: Timestamp.fromDate(now) };
+    const signedRef = await db.collection('clientDocuments').add({
+      businessId: d.businessId,
+      businessName: d.businessName || '',
+      title: `${d.title} (signed)`,
+      category: 'agreement',
+      visibleToClient: true,
+      storagePath: signedPath,
+      url,
+      fileName: signedPath.split('/').pop(),
+      size: signedBytes.length,
+      signedFrom: ref.id,
+      signature,
+      uploadedBy: 'e-signature',
+      uploadedAt: FieldValue.serverTimestamp(),
+    });
+    await ref.update({ signatureStatus: 'signed', signature, signedDocId: signedRef.id });
+    await logActivity('document_signed', `${typedName} signed "${d.title}" for ${d.businessName}`, { docId: ref.id, signedDocId: signedRef.id, businessId: d.businessId });
+
+    await Promise.allSettled([
+      notifyAdmins(`Signed: ${d.title} - ${d.businessName} - InnoVend`, 'A client signed a document', [
+        ['Document', d.title],
+        ['Business', d.businessName],
+        ['Signed by', `${typedName} (${user.email})`],
+        ['When', easternTime(now)],
+        ['IP address', ip],
+      ], `<p><a href="${esc(url)}">Open the signed PDF</a>. It is also saved in the business's documents.</p>`),
+      sendEmail(user.email, `Your signed copy: ${d.title}`, layout('Thanks for signing', `
+        <p>Hi ${esc(user.firstName || '')},</p>
+        <p>You signed <b>${esc(d.title)}</b> for <b>${esc(d.businessName || '')}</b> on ${esc(easternTime(now))}.</p>
+        <p>Your signed copy is saved in your InnoVend portal under Documents.</p>`, { url, label: 'Download my signed copy' })),
+    ]);
+    return { success: true, url, signedDocId: signedRef.id };
+  } catch (e) {
+    await ref.update({ signatureStatus: 'awaiting' }).catch(() => {});
+    if (e instanceof HttpsError) throw e;
+    console.error('signClientDocument failed', e);
+    throw new HttpsError('internal', 'We could not save your signature. Please try again in a minute.');
+  }
+});
+
 /** Tell the client's portal users when a document is shared with them. */
 exports.onClientDocumentShared = withEmail.firestore
   .document('clientDocuments/{docId}')
   .onWrite(async (change) => {
     const after = change.after.exists ? change.after.data() : null;
     const before = change.before.exists ? change.before.data() : null;
-    if (!after || !after.visibleToClient || (before && before.visibleToClient)) return null;
+    if (!after || !after.visibleToClient || (before && before.visibleToClient) || after.signedFrom) return null;
     try {
       const users = await db.collection('users').where('businessId', '==', after.businessId).get();
       const to = users.docs.map((d) => d.data()).filter((u) => u.status !== 'disabled' && u.email && u.role !== 'admin').map((u) => u.email);
       if (!to.length) return null;
       await sendEmail(to, `New document in your InnoVend portal: ${after.title}`, layout('A new document is ready', `
-        <p>We added <b>${esc(after.title)}</b> to the documents for <b>${esc(after.businessName || 'your business')}</b>.</p>
+        <p>We added <b>${esc(after.title)}</b> to the documents for <b>${esc(after.businessName || 'your business')}</b>.${after.signatureRequired ? ' <b>It needs your signature.</b> You can review and sign it right in the portal.' : ''}</p>
         <p>Sign in at innovend.net (tap <b>Log In</b>) to view or download it.</p>`, { url: `${SITE_URL}/?login=1`, label: 'Open my portal' }));
     } catch (e) {
       console.error('Document notice failed', e);

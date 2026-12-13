@@ -173,7 +173,11 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   await page.click('text=Rainbow Laundry');
   await page.waitForSelector('[data-testid=admin-documents]');
   const pdf = require('path').join(__dirname, 'test.pdf');
-  if (!fs.existsSync(pdf)) fs.writeFileSync(pdf, '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+  if (!fs.existsSync(pdf)) {
+    const { PDFDocument } = require(require('path').join(__dirname, '../../functions/node_modules/pdf-lib'));
+    const d = await PDFDocument.create(); d.addPage([612, 792]).drawText('Test agreement', { x: 60, y: 700, size: 18 });
+    fs.writeFileSync(pdf, await d.save());
+  }
   await page.setInputFiles('[data-testid=doc-file]', pdf);
   await page.fill('[data-testid=doc-title]', 'Placement Agreement (signed)');
   await page.click('[data-testid=doc-upload]');
@@ -190,6 +194,29 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
     '| hidden doc visible to client:', await cp.locator('text=Internal pricing notes').count());
   await page.waitForTimeout(1500);
   log('document email to client:', emails().some((e) => e.to.includes('sam@rainbow.test') && /New document/.test(e.subject)));
+  // E-signature: admin asks for a signature, client signs in the portal
+  await page.setInputFiles('[data-testid=doc-file]', pdf);
+  await page.fill('[data-testid=doc-title]', 'Placement Agreement');
+  await page.check('text=Client can see and download it in their portal');
+  await page.check('[data-testid=doc-needs-signature]');
+  await page.click('[data-testid=doc-upload]');
+  await page.waitForSelector('text=Uploaded. The client can see it now.', { timeout: 20000 });
+  await cp.click('[data-testid=sign-start]', { timeout: 15000 });
+  await cp.click('[data-testid=sign-submit]');
+  await cp.waitForSelector('text=Please open and read the document first');
+  const [popup] = await Promise.all([cp.context().waitForEvent('page').catch(() => null), cp.click('[data-testid=sign-open]')]);
+  if (popup) await popup.close();
+  await cp.fill('[data-testid=sign-name]', 'Sam Staff');
+  await cp.check('[data-testid=sign-agree]');
+  await cp.click('[data-testid=sign-submit]');
+  await cp.waitForSelector('text=Your signed copy is saved', { timeout: 30000 });
+  await cp.screenshot({ path: `${shots}/12-signed.png` });
+  await cp.click('button:has-text("Done")');
+  await cp.waitForTimeout(2000);
+  log('signed copy in client documents:', await cp.locator('text=Placement Agreement (signed)').count() >= 1);
+  log('admin sees Signed badge:', await page.locator('[data-testid=admin-documents] >> text=Signed').count() >= 1);
+  await page.waitForTimeout(1500);
+  log('signature emails:', emails().filter((e) => /Signed: Placement|signed copy/i.test(e.subject)).map((e) => e.to.join(',') + ' | ' + e.subject));
   log('errors:', errors.length ? errors : 'none');
   await browser.close();
 })().catch((e) => { console.error('FAILED', e); process.exit(1); });

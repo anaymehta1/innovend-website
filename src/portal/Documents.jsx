@@ -5,9 +5,10 @@
 import React, { useEffect, useState } from 'react';
 import { collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
-import { FileText, Upload, Download, Eye, EyeOff, Trash2 } from 'lucide-react';
-import { db, storage } from '../services/firebase';
-import { Field, Input, Select, Button, ErrorNote, Card, Empty, fmtDate, friendlyError, cx } from './ui';
+import { FileText, Upload, Download, Eye, EyeOff, Trash2, PenLine, CheckCircle2 } from 'lucide-react';
+import { httpsCallable } from 'firebase/functions';
+import { db, storage, functions } from '../services/firebase';
+import { Field, Input, Select, Button, ErrorNote, Card, Empty, Modal, fmtDate, friendlyError, cx } from './ui';
 import { busy } from '../components/BusyOverlay';
 
 export const DOC_CATEGORIES = [
@@ -37,7 +38,7 @@ function useDocuments(businessId, clientOnly) {
 /** Admin: inside the business profile. */
 export function AdminDocuments({ businessId, businessName, me, flash }) {
   const docs = useDocuments(businessId, false);
-  const [f, setF] = useState({ title: '', category: 'agreement', visibleToClient: true, file: null });
+  const [f, setF] = useState({ title: '', category: 'agreement', visibleToClient: true, needsSignature: false, file: null });
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [inputKey, setInputKey] = useState(0);
@@ -68,6 +69,8 @@ export function AdminDocuments({ businessId, businessName, me, flash }) {
         title: f.title.trim().slice(0, 120),
         category: f.category,
         visibleToClient: !!f.visibleToClient,
+        signatureRequired: !!(f.visibleToClient && f.needsSignature),
+        signatureStatus: f.visibleToClient && f.needsSignature ? 'awaiting' : null,
         storagePath: path,
         url,
         fileName: f.file.name.slice(0, 120),
@@ -75,7 +78,7 @@ export function AdminDocuments({ businessId, businessName, me, flash }) {
         uploadedBy: me?.uid || null,
         uploadedAt: serverTimestamp(),
       });
-      setF({ title: '', category: f.category, visibleToClient: true, file: null });
+      setF({ title: '', category: f.category, visibleToClient: true, needsSignature: false, file: null });
       setInputKey((k) => k + 1);
       flash && flash(f.visibleToClient ? 'Uploaded. The client can see it now.' : 'Uploaded (admins only).');
     } catch (e) { setError(`Upload failed: ${friendlyError(e)}`); } finally { busy.hide(); setUploading(false); }
@@ -102,6 +105,7 @@ export function AdminDocuments({ businessId, businessName, me, flash }) {
           <div key={d.id} className="flex items-center gap-2 text-sm">
             <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
             <a href={d.url} target="_blank" rel="noreferrer" className="text-blue-300 hover:underline truncate flex-1">{d.title}</a>
+            {d.signatureRequired && <SigBadge d={d} />}
             <span className="text-xs text-gray-500 hidden sm:inline">{catLabel(d.category)} · {fmtDate(d.uploadedAt)}</span>
             <button type="button" onClick={() => toggle(d)} title={d.visibleToClient ? 'Client can see this. Tap to hide.' : 'Admins only. Tap to share with the client.'}
               className={cx('p-1 rounded', d.visibleToClient ? 'text-green-300' : 'text-gray-500')}>
@@ -121,10 +125,79 @@ export function AdminDocuments({ businessId, businessName, me, flash }) {
           <input type="checkbox" checked={f.visibleToClient} onChange={(e) => setF({ ...f, visibleToClient: e.target.checked })} />
           Client can see and download it in their portal
         </label>
+        {f.visibleToClient && (
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" checked={f.needsSignature} onChange={(e) => setF({ ...f, needsSignature: e.target.checked })} data-testid="doc-needs-signature" />
+            Needs their signature (they sign it in the portal, and you get the signed PDF)
+          </label>
+        )}
         <ErrorNote>{error}</ErrorNote>
         <Button variant="secondary" onClick={upload} loading={uploading} className="sm:col-span-2" data-testid="doc-upload"><Upload className="w-4 h-4" /> Upload</Button>
       </div>
     </div>
+  );
+}
+
+function SigBadge({ d }) {
+  const signed = d.signatureStatus === 'signed';
+  return (
+    <span className={cx('text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap', signed ? 'bg-green-500/20 text-green-200' : 'bg-yellow-500/20 text-yellow-200')}
+      title={signed && d.signature ? `Signed by ${d.signature.typedName}` : ''}>
+      {signed ? 'Signed' : 'Awaiting signature'}
+    </span>
+  );
+}
+
+function SignModal({ d, onClose }) {
+  const [name, setName] = useState('');
+  const [agree, setAgree] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState(null);
+  const sign = async () => {
+    setError('');
+    if (!opened) { setError('Please open and read the document first.'); return; }
+    if (name.trim().split(/\s+/).length < 2) { setError('Type your full name (first and last).'); return; }
+    if (!agree) { setError('Tick the box to agree.'); return; }
+    setSaving(true);
+    busy.show('Signing and saving your copy...');
+    try {
+      const r = await httpsCallable(functions, 'signClientDocument')({ docId: d.id, typedName: name.trim(), agree: true });
+      setDone(r.data);
+    } catch (e) { setError(friendlyError(e)); } finally { busy.hide(); setSaving(false); }
+  };
+  if (done) {
+    return (
+      <Modal title="Signed" onClose={onClose}>
+        <div className="text-center space-y-3 py-2">
+          <CheckCircle2 className="w-12 h-12 text-green-400 mx-auto" />
+          <p>Thanks, {name.trim().split(' ')[0]}. Your signed copy is saved under Documents and was emailed to you.</p>
+          <a href={done.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-blue-300"><Download className="w-4 h-4" /> Download signed copy</a>
+          <div><Button onClick={onClose}>Done</Button></div>
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title={`Sign: ${d.title}`} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={sign} loading={saving} data-testid="sign-submit"><PenLine className="w-4 h-4" /> Sign</Button></>}>
+      <div className="space-y-4 text-sm">
+        <a href={d.url} target="_blank" rel="noreferrer" onClick={() => setOpened(true)} className="flex items-center gap-2 p-3 rounded-lg bg-slate-800 text-blue-300" data-testid="sign-open">
+          <FileText className="w-5 h-5" /> 1. Open and read the document {opened && <CheckCircle2 className="w-4 h-4 text-green-400 ml-auto" />}
+        </a>
+        <Field label="2. Type your full name to sign">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="First Last" autoComplete="name" data-testid="sign-name" />
+        </Field>
+        {name.trim() && <p className="text-2xl italic font-serif text-blue-200 border-b border-gray-600 pb-1">{name}</p>}
+        <label className="flex gap-3 items-start">
+          <input type="checkbox" className="mt-1 w-4 h-4" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="sign-agree" />
+          <span>I have read this document, I agree to it, and I am authorized to sign for {d.businessName || 'this business'}. I understand typing my name is my electronic signature.</span>
+        </label>
+        <p className="text-xs text-gray-500">We record your name, the time, your IP address and browser, and attach a signature certificate to the PDF.</p>
+        <ErrorNote>{error}</ErrorNote>
+      </div>
+    </Modal>
   );
 }
 
@@ -142,12 +215,22 @@ function DeleteIcon({ onConfirm }) {
 /** Client portal: their business's shared documents. */
 export function ClientDocuments({ businessId }) {
   const docs = useDocuments(businessId, true);
+  const [signing, setSigning] = useState(null);
   if (!businessId) return null;
+  const toSign = docs.items.filter((d) => d.signatureRequired && d.signatureStatus !== 'signed');
   return (
     <Card className="p-4" data-testid="client-documents">
       <h2 className="font-bold mb-3 flex items-center gap-2"><FileText className="w-5 h-5 text-blue-300" /> Documents</h2>
       {docs.error && <ErrorNote>{docs.error}</ErrorNote>}
       {!docs.loading && docs.items.length === 0 && <Empty icon={FileText} title="No documents yet" text="Your signed agreement and other paperwork will show up here." />}
+      {toSign.map((d) => (
+        <div key={`sign-${d.id}`} className="flex items-center gap-3 p-3 mb-2 rounded-lg bg-yellow-500/10 border border-yellow-400/40">
+          <PenLine className="w-5 h-5 text-yellow-300 flex-shrink-0" />
+          <p className="flex-1 text-sm"><b>{d.title}</b> needs your signature.</p>
+          <Button onClick={() => setSigning(d)} data-testid="sign-start">Review and sign</Button>
+        </div>
+      ))}
+      {signing && <SignModal d={signing} onClose={() => setSigning(null)} />}
       <div className="divide-y divide-gray-700/60">
         {docs.items.map((d) => (
           <a key={d.id} href={d.url} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-3 hover:bg-slate-800/50 rounded px-1">
