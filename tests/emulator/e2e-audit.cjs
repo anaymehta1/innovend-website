@@ -153,6 +153,31 @@ async function adminLogin(page) {
     check('admin inbox lists website feedback', (await ap.locator('text=The FAQ arrow looks off').count()) > 0 && (await ap.locator('text=Menu broken').count()) > 0);
     await ap.screenshot({ path: `${shots}/06-admin-feedback.png` });
   }
+  // Analytics: geo from edge headers, old history kept, date ranges, service-area marks
+  const track = (city, region) => fetch('http://127.0.0.1:5001/demo-innovend/us-central1/trackAnalytics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-appengine-city': city, 'x-appengine-region': region, 'x-appengine-country': 'US', 'x-forwarded-for': '203.0.113.9' }, body: JSON.stringify({ data: { page: '/', section: 'Home', sessionId: `session_geo_${city.replace(/\W/g, '')}`, referrer: 'Direct' } }) }).then((r) => r.json());
+  await track('rockville', 'md'); await track('rockville', 'md'); await track('fairfax', 'va');
+  const geoDocs = await (await fetch('http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/analytics?pageSize=300', { headers: { Authorization: 'Bearer owner' } })).json();
+  const geo = (geoDocs.documents || []).map((d) => d.fields).filter((f) => f.city);
+  check('visit stores city and state from edge headers', geo.some((f) => f.city.stringValue === 'Rockville' && f.region.stringValue === 'MD'));
+  check('visit never stores the IP address', !JSON.stringify(geoDocs).includes('203.0.113.9'));
+  await ap.click('[data-testid=tab-analytics]');
+  await ap.waitForSelector('[data-testid=analytics-tab]');
+  await ap.click('[data-testid=range-all]'); await ap.waitForTimeout(1500);
+  const allViews = Number((await ap.textContent('[data-testid=an-page-views]')).replace(/,/g, ''));
+  check('all time includes visits older than a year', allViews >= 6, String(allViews));
+  await ap.screenshot({ path: `${shots}/12-analytics-all.png`, fullPage: true });
+  await ap.click('[data-testid=range-7]'); await ap.waitForTimeout(1500);
+  const weekViews = Number((await ap.textContent('[data-testid=an-page-views]')).replace(/,/g, ''));
+  check('7 days excludes the old visits', weekViews === allViews - 3, `${weekViews} of ${allViews}`);
+  check('Rockville is marked as service area', await ap.isVisible('[data-testid=top-location]:has-text("Rockville, MD") :text("Service area")'));
+  check('Fairfax is not marked as service area', !(await ap.isVisible('[data-testid=top-location]:has-text("Fairfax, VA") :text("Service area")')));
+  await ap.click('[data-testid=range-custom]');
+  const y = new Date().getFullYear() - 1;
+  await ap.fill('[data-testid=range-from]', `${y}-01-01`); await ap.fill('[data-testid=range-to]', `${y}-12-31`); await ap.waitForTimeout(1500);
+  check('custom range shows only that year', (await ap.textContent('[data-testid=an-page-views]')).trim() === '2', await ap.textContent('[data-testid=range-label]'));
+  await ap.click('[data-testid=range-7]'); await ap.waitForTimeout(1200);
+  await ap.screenshot({ path: `${shots}/13-analytics-week.png`, fullPage: true });
+  await ap.click('[data-testid=tab-overview]');
   // Back to website, then return
   await ap.click('nav a[aria-label="InnoVend home"]');
   await ap.waitForSelector('[data-testid=hero]');

@@ -11,13 +11,14 @@ import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage
 import { httpsCallable } from 'firebase/functions';
 import {
   Users, Building2, Zap, FileText, Inbox, BarChart3, Shield, Settings, UserPlus, Search, RefreshCw, Download,
-  Edit, Trash2, Mail, Send, Ban, CheckCircle2, AlertTriangle, Eye, Copy, LayoutDashboard, Plus, Clock, Activity,
+  Edit, Trash2, Mail, Send, Ban, CheckCircle2, AlertTriangle, Copy, LayoutDashboard, Plus, Activity,
   ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X,
 } from 'lucide-react';
 import { db, storage, functions } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
 import { AdminDocuments } from './Documents';
+import AnalyticsTab from './AnalyticsTab';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
   fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
@@ -1185,105 +1186,6 @@ function FeedbackModal({ item, onClose, feedback, flash }) {
 // ---------------------------------------------------------------------------
 // Analytics (ported from the live Mar 2026 build)
 // ---------------------------------------------------------------------------
-function AnalyticsTab() {
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [live, setLive] = useState([]);
-
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const snap = await getDocs(query(collection(db, 'analytics'), orderBy('timestamp', 'desc'), limit(1000)));
-      const views = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const daysAgo = (n) => { const d = new Date(today); d.setDate(d.getDate() - n); return d; };
-      const at = (v) => toDate(v.timestamp);
-      const inRange = (from, to) => views.filter((v) => { const t = at(v); return t && t >= from && (!to || t < to); });
-      const count = (arr, key, fallback) => Object.entries(arr.reduce((acc, v) => { const k = v[key] || fallback; acc[k] = (acc[k] || 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1]);
-      const daily = [];
-      for (let i = 6; i >= 0; i--) {
-        const from = daysAgo(i); const to = daysAgo(i - 1);
-        daily.push({ date: from.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }), views: inRange(from, to).length });
-      }
-      setStats({
-        total: views.length,
-        today: inRange(today).length,
-        yesterday: inRange(daysAgo(1), today).length,
-        week: inRange(daysAgo(7)).length,
-        month: inRange(daysAgo(30)).length,
-        uniqueToday: new Set(inRange(today).map((v) => v.sessionId)).size,
-        uniqueWeek: new Set(inRange(daysAgo(7)).map((v) => v.sessionId)).size,
-        pages: count(views, 'section', 'Home').slice(0, 10),
-        referrers: count(views, 'referrer', 'Direct').slice(0, 5),
-        daily,
-        recent: views.slice(0, 20),
-      });
-    } catch (e) { setError(friendlyError(e)); } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    const unsub = onSnapshot(query(collection(db, 'liveViewers'), orderBy('lastSeen', 'desc')),
-      (s) => setLive(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((v) => toDate(v.lastSeen) > new Date(Date.now() - 2 * 60 * 1000))),
-      () => setLive([]));
-    return unsub;
-  }, []);
-
-  const max = Math.max(1, ...(stats?.daily || []).map((d) => d.views));
-  return (
-    <div className="space-y-6">
-      <SectionHeader title="Site analytics">
-        <Button variant="secondary" onClick={load} loading={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button>
-      </SectionHeader>
-      <ErrorNote>{error}</ErrorNote>
-      <Card className="p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" /><span className="relative inline-flex rounded-full h-3 w-3 bg-green-500" /></span>
-          <h3 className="font-bold">Live viewers ({live.length})</h3>
-        </div>
-        {live.length === 0 ? <p className="text-sm text-gray-500">No visitors currently online. Live viewers appear here when customers visit your site.</p> : (
-          <div className="space-y-1">{live.map((v) => <div key={v.id} className="flex justify-between text-sm bg-slate-800 rounded-lg px-3 py-2"><span>{v.section || v.page}</span><span className="text-gray-500">{timeAgo(v.lastSeen)}</span></div>)}</div>
-        )}
-      </Card>
-      {stats && (
-        <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Stat label="Today" value={stats.today} icon={Eye} />
-            <Stat label="Yesterday" value={stats.yesterday} icon={Clock} color="purple" />
-            <Stat label="Last 7 days" value={stats.week} icon={BarChart3} color="green" />
-            <Stat label="Unique visitors (7d)" value={stats.uniqueWeek} icon={Users} color="yellow" />
-          </div>
-          <Card className="p-4">
-            <h3 className="font-bold mb-3">Last 7 days</h3>
-            <div className="space-y-2">
-              {stats.daily.map((d) => (
-                <div key={d.date} className="flex items-center gap-3 text-sm">
-                  <span className="w-28 text-gray-400">{d.date}</span>
-                  <div className="flex-1 bg-slate-800 rounded h-5"><div className="bg-gradient-to-r from-blue-500 to-cyan-400 h-5 rounded" style={{ width: `${(d.views / max) * 100}%` }} /></div>
-                  <span className="w-10 text-right">{d.views}</span>
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-gray-500 mt-3">Last 30 days: {stats.month} views · all time (latest 1000): {stats.total}</p>
-          </Card>
-          <div className="grid lg:grid-cols-2 gap-6">
-            <Card className="p-4"><h3 className="font-bold mb-3">Top pages</h3>{stats.pages.length === 0 ? <p className="text-sm text-gray-500">No page data yet</p> : stats.pages.map(([p, n]) => <div key={p} className="flex justify-between text-sm py-1 border-b border-gray-700/50"><span>{p}</span><span className="text-gray-400">{n}</span></div>)}</Card>
-            <Card className="p-4"><h3 className="font-bold mb-3">Top referrers</h3>{stats.referrers.length === 0 ? <p className="text-sm text-gray-500">No referrer data yet</p> : stats.referrers.map(([p, n]) => <div key={p} className="flex justify-between text-sm py-1 border-b border-gray-700/50"><span>{p}</span><span className="text-gray-400">{n}</span></div>)}</Card>
-          </div>
-          <Card className="p-4">
-            <div className="flex justify-between items-center mb-3"><h3 className="font-bold">Recent page views</h3>
-              <Button variant="ghost" onClick={() => exportCsv(stats.recent, 'analytics', [{ label: 'Time', get: (v) => fmtDate(v.timestamp, true) }, { label: 'Page', get: (v) => v.page }, { label: 'Section', get: (v) => v.section }, { label: 'Referrer', get: (v) => v.referrer }])}><Download className="w-4 h-4" /> CSV</Button>
-            </div>
-            {stats.recent.map((v) => <div key={v.id} className="flex justify-between gap-3 text-sm py-1.5 border-b border-gray-700/50"><span className="truncate">{v.section || v.page}</span><span className="text-gray-500 whitespace-nowrap">{v.referrer} · {timeAgo(v.timestamp)}</span></div>)}
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Security
 // ---------------------------------------------------------------------------
