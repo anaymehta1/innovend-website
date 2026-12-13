@@ -88,7 +88,8 @@ export default function AdminPortal({ onExit }) {
   const invites = useCollection('onboardingInvites');
   const leads = useCollection('serviceRequests', { order: 'submittedAt', max: 300 });
   const clientRequests = useCollection('clientRequests', { order: 'createdAt', max: 300 });
-  const feedback = useCollection('feedback', { order: 'submittedAt', max: 200 });
+  // Unordered: older feedback only has "timestamp", and orderBy would silently hide those.
+  const feedback = useCollection('feedback');
   const notes = useCollection('adminNotes');
 
   useEffect(() => { sessionStorage.setItem('adminTab', tab); }, [tab]);
@@ -310,7 +311,7 @@ function ConfirmButton({ label = 'Delete', confirmLabel = 'Tap again to confirm'
     <Button variant={armed ? 'danger' : (variant === 'danger' ? 'ghost' : variant)} loading={busy} onClick={async () => {
       if (!armed) { setArmed(true); return; }
       setBusy(true);
-      try { await onConfirm(); } finally { setBusy(false); setArmed(false); }
+      try { await onConfirm(); } catch (e) { window.alert(friendlyError(e)); } finally { setBusy(false); setArmed(false); }
     }}>
       <Icon className="w-4 h-4" /> {armed ? confirmLabel : label}
     </Button>
@@ -1062,7 +1063,7 @@ function InboxTab({ clientRequests, feedback, setEditing, machines }) {
   const [view, setView] = useState('client');
   const [filter, setFilter] = useState('open');
   const reqs = clientRequests.items.filter((r) => filter === 'all' || (filter === 'open' ? !['resolved', 'closed'].includes(r.status) : r.status === filter)).sort(byDateDesc('createdAt'));
-  const fbs = feedback.items.filter((r) => filter === 'all' || (filter === 'open' ? !['resolved', 'closed'].includes(r.status || 'new') : (r.status || 'new') === filter)).sort(byDateDesc('submittedAt'));
+  const fbs = feedback.items.filter((r) => filter === 'all' || (filter === 'open' ? !['resolved', 'closed'].includes(r.status || 'new') : (r.status || 'new') === filter)).map((r) => ({ ...r, submittedAt: r.submittedAt || r.timestamp })).sort(byDateDesc('submittedAt'));
   return (
     <div>
       <SectionHeader title="Inbox">
@@ -1101,7 +1102,7 @@ function InboxTab({ clientRequests, feedback, setEditing, machines }) {
                   <p className="font-semibold truncate">{r.subject || (r.description || '').slice(0, 60)}</p>
                   <p className="text-xs text-gray-500 truncate">{r.type} · {r.userEmail || r.contactEmail || 'anonymous'}</p>
                 </div>
-                <div className="text-xs text-gray-500 sm:w-24">{timeAgo(r.submittedAt)}</div>
+                <div className="text-xs text-gray-500 sm:w-24">{timeAgo(r.submittedAt || r.timestamp)}</div>
                 <StatusBadge status={r.status || 'new'} />
               </Row>
             ))}
@@ -1159,15 +1160,18 @@ function FeedbackModal({ item, onClose, feedback, flash }) {
   const r = feedback.items.find((x) => x.id === item.id) || item;
   const [status, setStatus] = useState(r.status || 'new');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const save = async () => {
     setSaving(true);
-    try { await updateDoc(doc(db, 'feedback', r.id), { status, updatedAt: serverTimestamp() }); flash('Saved'); onClose(); } finally { setSaving(false); }
+    setError('');
+    try { await updateDoc(doc(db, 'feedback', r.id), { status, updatedAt: serverTimestamp() }); flash('Saved'); onClose(); } catch (e) { setError(friendlyError(e)); } finally { setSaving(false); }
   };
   const remove = async () => { await deleteDoc(doc(db, 'feedback', r.id)); flash('Deleted'); onClose(); };
   return (
-    <Modal title={r.subject || 'Feedback'} subtitle={`${r.type || 'feedback'} · ${fmtDate(r.submittedAt, true)}`} onClose={onClose}
+    <Modal title={r.subject || 'Feedback'} subtitle={`${r.type || 'feedback'} · ${fmtDate(r.submittedAt || r.timestamp, true)}`} onClose={onClose}
       footer={<><ConfirmButton onConfirm={remove} /><Button variant="ghost" onClick={onClose}>Close</Button><Button onClick={save} loading={saving}>Save</Button></>}>
       <div className="space-y-3 text-sm">
+        {error && <p className="text-red-400">{error}</p>}
         <div className="bg-slate-800 rounded-lg p-3 whitespace-pre-wrap">{r.description}</div>
         <p><span className="text-gray-500">From: </span>{r.userEmail || r.contactEmail || 'anonymous'}</p>
         {r.url && <p className="break-all"><span className="text-gray-500">Page: </span>{r.url}</p>}

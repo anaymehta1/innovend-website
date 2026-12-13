@@ -12,13 +12,45 @@
   }
 }
 
-/* Smooth hover transitions for all buttons */
-button {
-  @apply transition-all duration-300 ease-in-out;
+/* Anchor jumps land below the fixed 64px nav, not under it. */
+html {
+  scroll-padding-top: 72px;
 }
 
-button:hover:not(:disabled) {
-  @apply transform scale-105;
+/* Keyboard users always see where they are (mouse clicks do not show the ring). */
+:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}
+
+/* Hero headline: the cycling word slides up into place. */
+@keyframes word-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.35em);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.animate-word-in {
+  animation: word-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-word-in,
+  .animate-bounce-in,
+  .animate-slide-up,
+  .animate-slide-down {
+    animation: none !important;
+  }
 }
 
 /* Custom animations for new UI components */

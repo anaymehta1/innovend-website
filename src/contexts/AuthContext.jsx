@@ -1,11 +1,10 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
-  createUserWithEmailAndPassword
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 
 const AuthContext = createContext({});
@@ -18,9 +17,23 @@ export const useAuth = () => {
   return context;
 };
 
+// An admin session counts only after the emailed 2FA code was accepted for THIS sign in:
+// the server stores the session's auth_time in the "a2f" custom claim (see verifyAdmin2FACode).
+// The database rules check the same thing, so this flag only decides what the UI shows.
+async function readAdmin2FA(firebaseUser, forceRefresh = false) {
+  try {
+    const t = await firebaseUser.getIdTokenResult(forceRefresh);
+    const verified = Array.isArray(t.claims.a2f) ? t.claims.a2f : [];
+    return verified.includes(Number(t.claims.auth_time));
+  } catch {
+    return false;
+  }
+}
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+  const [admin2FA, setAdmin2FA] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -45,11 +58,14 @@ export const AuthProvider = ({ children }) => {
           console.error('Error fetching user profile:', err);
           setError('Failed to load user profile');
         }
+        const verified = profile?.role === 'admin' ? await readAdmin2FA(firebaseUser) : false;
         setUserProfile(profile);
+        setAdmin2FA(verified);
         setUser(firebaseUser);
       } else {
         setUser(null);
         setUserProfile(null);
+        setAdmin2FA(false);
       }
 
       setLoading(false);
@@ -58,7 +74,7 @@ export const AuthProvider = ({ children }) => {
     return () => unsubscribe();
   }, []);
 
-  const signIn = async (email, password) => {
+  const signIn = useCallback(async (email, password) => {
     setError(null);
     try {
       const result = await signInWithEmailAndPassword(auth, email, password);
@@ -67,41 +83,30 @@ export const AuthProvider = ({ children }) => {
       setError(err.message);
       throw err;
     }
-  };
+  }, []);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     setError(null);
     try {
       await firebaseSignOut(auth);
       setUser(null);
       setUserProfile(null);
+      setAdmin2FA(false);
     } catch (err) {
       setError(err.message);
       throw err;
     }
-  };
+  }, []);
 
-  const createAccount = async (email, password, additionalData) => {
-    setError(null);
-    try {
-      // Create Firebase Auth account
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+  /** After the 2FA code is accepted: pull a fresh ID token that carries the new claim. */
+  const refreshAdmin2FA = useCallback(async () => {
+    if (!auth.currentUser) return false;
+    const verified = await readAdmin2FA(auth.currentUser, true);
+    setAdmin2FA(verified);
+    return verified;
+  }, []);
 
-      // Create user profile in Firestore
-      await setDoc(doc(db, 'users', userCredential.user.uid), {
-        uid: userCredential.user.uid,
-        email: email,
-        ...additionalData,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      });
-
-      return userCredential;
-    } catch (err) {
-      setError(err.message);
-      throw err;
-    }
-  };
+  const isAdminRole = userProfile?.role === 'admin';
 
   const value = {
     user,
@@ -110,8 +115,10 @@ export const AuthProvider = ({ children }) => {
     error,
     signIn,
     signOut,
-    createAccount,
-    isAdmin: userProfile?.role === 'admin',
+    refreshAdmin2FA,
+    // Admin role, but 2FA not done for this sign in yet: no admin rights anywhere.
+    isAdminRole,
+    isAdmin: isAdminRole && admin2FA,
     isAuthenticated: !!user
   };
 

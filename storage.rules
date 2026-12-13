@@ -3,8 +3,10 @@ rules_version = '2';
 // download link stored on the Firestore document they are allowed to read (see firestore.rules).
 service firebase.storage {
   match /b/{bucket}/o {
+    // Same rule as firestore.rules: admin role plus email 2FA in this sign in session.
     function isAdmin() {
       return request.auth != null &&
+        request.auth.token.auth_time in request.auth.token.get('a2f', []) &&
         firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
     match /contracts/{file} {

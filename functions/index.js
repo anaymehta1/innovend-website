@@ -1,5 +1,6 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
+const crypto = require('crypto');
 const { defineSecret } = require('firebase-functions/params');
 const { escapeHtml, brandedEmail, codeBox, noticeBox, buildAdmin2FAEmail } = require('./emailTemplates');
 
@@ -38,7 +39,8 @@ async function sendEmail(to, subject, html, text) {
   }
 
   try {
-    const response = await fetch('https://api.resend.com/emails', {
+    // RESEND_API_BASE lets the local emulator tests capture emails instead of sending them.
+    const response = await fetch(`${process.env.RESEND_API_BASE || 'https://api.resend.com'}/emails`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -67,14 +69,54 @@ async function sendEmail(to, subject, html, text) {
 
 
 
-// Generate random 6-digit code
+// Random 6 digit code from the OS CSPRNG (never Math.random for secrets).
 function generateVerificationCode() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+function safeEqual(a, b) {
+  const ab = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
+
+// Trim and cap untrusted strings before they are stored.
+function clean(value, max = 500) {
+  if (value === undefined || value === null) return '';
+  return String(value).trim().slice(0, max);
+}
+
+function normEmail(value) {
+  return clean(value, 254).toLowerCase();
+}
+
+const MAX_CODE_TRIES = 5;
+
+/**
+ * Admin rights need the admin role AND a finished email 2FA for this sign in session.
+ * verifyAdmin2FACode stores the session's auth_time in the "a2f" custom claim; a fresh
+ * password-only sign in has a different auth_time, so it is not an admin session.
+ * (Same check as isAdmin() in firestore.rules and storage.rules.)
+ */
+function hasAdmin2FA(context) {
+  const t = context.auth && context.auth.token;
+  return !!t && Array.isArray(t.a2f) && t.a2f.includes(t.auth_time);
+}
+
+async function isVerifiedAdmin(context) {
+  if (!context.auth || !hasAdmin2FA(context)) return false;
+  const snap = await db.collection('users').doc(context.auth.uid).get();
+  return snap.exists && snap.data().role === 'admin';
 }
 
 // Verify Cloudflare Turnstile token
-async function verifyTurnstileToken(token) {
-  const TURNSTILE_SECRET_KEY = functions.config().turnstile?.secret_key;
+async function verifyTurnstileToken(token, failOpen = false) {
+  let TURNSTILE_SECRET_KEY = '';
+  try { TURNSTILE_SECRET_KEY = functions.config().turnstile?.secret_key || ''; } catch (e) { TURNSTILE_SECRET_KEY = ''; }
 
   if (!TURNSTILE_SECRET_KEY) {
     console.warn('Turnstile secret key not configured - skipping verification');
@@ -98,7 +140,7 @@ async function verifyTurnstileToken(token) {
     return data.success === true;
   } catch (error) {
     console.error('Turnstile verification error:', error);
-    return false;
+    return failOpen === true;
   }
 }
 
@@ -205,25 +247,11 @@ exports.validateAndCreateAccount = functions.https.onCall(async (data, context) 
       normalizedPhone === codePhone;
 
     if (!detailsMatch) {
-      // Provide specific error message about which field doesn't match
-      let errorMessage = 'Your details do not match the client code on file. ';
-      if (normalizedFirstName !== codeFirstName) {
-        errorMessage += 'First name does not match. ';
-      }
-      if (normalizedLastName !== codeLastName) {
-        errorMessage += 'Last name does not match. ';
-      }
-      if (normalizedEmail !== codeEmail) {
-        errorMessage += 'Email does not match. ';
-      }
-      if (normalizedPhone !== codePhone) {
-        errorMessage += 'Phone number does not match. ';
-      }
-      errorMessage += 'Please verify your details and try again.';
-
+      // One generic message: naming the wrong field would let someone holding a code
+      // learn the name, email and phone on file one guess at a time.
       throw new functions.https.HttpsError(
         'invalid-argument',
-        errorMessage
+        'Your details do not match the client code on file. Please check your name, email and phone number exactly as you gave them to InnoVend.'
       );
     }
 
@@ -313,9 +341,8 @@ exports.createClientCode = functions.https.onCall(async (data, context) => {
       );
     }
 
-    // Check if user is admin
-    const userDoc = await db.collection('users').doc(context.auth.uid).get();
-    if (!userDoc.exists || userDoc.data().role !== 'admin') {
+    // Check if user is a 2FA verified admin
+    if (!(await isVerifiedAdmin(context))) {
       throw new functions.https.HttpsError(
         'permission-denied',
         'Only administrators can create client codes'
@@ -418,9 +445,8 @@ exports.updateUserProfile = functions.https.onCall(async (data, context) => {
       );
     }
 
-    // Check if user is admin or updating their own profile
-    const requestingUserDoc = await db.collection('users').doc(context.auth.uid).get();
-    const isAdmin = requestingUserDoc.exists && requestingUserDoc.data().role === 'admin';
+    // Check if user is a 2FA verified admin or updating their own profile
+    const isAdmin = await isVerifiedAdmin(context);
     const isSelf = context.auth.uid === userId;
 
     if (!isAdmin && !isSelf) {
@@ -445,10 +471,13 @@ exports.updateUserProfile = functions.https.onCall(async (data, context) => {
       updatedAt: FieldValue.serverTimestamp()
     };
 
-    if (firstName !== undefined) updateData.firstName = firstName.trim();
-    if (lastName !== undefined) updateData.lastName = lastName.trim();
-    if (phone !== undefined) updateData.phone = phone.replace(/\D/g, '');
-    if (businessName !== undefined) updateData.businessName = businessName.trim();
+    if (firstName !== undefined) updateData.firstName = clean(firstName, 60);
+    if (lastName !== undefined) updateData.lastName = clean(lastName, 60);
+    if (phone !== undefined) updateData.phone = clean(phone, 30).replace(/\D/g, '').slice(0, 10);
+    if (businessName !== undefined) {
+      if (!isAdmin) throw new functions.https.HttpsError('permission-denied', 'Only InnoVend can change the business on an account.');
+      updateData.businessName = clean(businessName, 120);
+    }
 
     // Only admin can change email
     if (email !== undefined) {
@@ -461,13 +490,19 @@ exports.updateUserProfile = functions.https.onCall(async (data, context) => {
 
       // Update email in Firebase Auth
       try {
-        await auth.updateUser(userId, { email: email.toLowerCase().trim() });
-        updateData.email = email.toLowerCase().trim();
+        const nextEmail = normEmail(email);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+          throw new functions.https.HttpsError('invalid-argument', 'Please enter a valid email address.');
+        }
+        await auth.updateUser(userId, { email: nextEmail });
+        updateData.email = nextEmail;
       } catch (authError) {
-        throw new functions.https.HttpsError(
-          'internal',
-          `Failed to update email: ${authError.message}`
-        );
+        if (authError instanceof functions.https.HttpsError) throw authError;
+        if (authError.code === 'auth/email-already-exists') {
+          throw new functions.https.HttpsError('already-exists', 'Another account already uses that email.');
+        }
+        console.error('updateUserProfile email change failed', authError);
+        throw new functions.https.HttpsError('internal', 'Could not change the email. Please try again.');
       }
     }
 
@@ -498,7 +533,8 @@ exports.updateUserProfile = functions.https.onCall(async (data, context) => {
  */
 exports.logFailedAdminLogin = functions.https.onCall(async (data, context) => {
   try {
-    const { email, reason } = data;
+    const email = normEmail(data && data.email);
+    const reason = clean(data && data.reason, 200);
 
     await db.collection('failedAdminLogins').add({
       email: email || 'unknown',
@@ -521,13 +557,13 @@ exports.logFailedAdminLogin = functions.https.onCall(async (data, context) => {
  */
 exports.checkAccountLockout = functions.https.onCall(async (data, context) => {
   try {
-    const { email } = data;
+    const email = normEmail(data && data.email);
 
-    if (!email) {
+    if (!email || email.includes('/')) {
       throw new functions.https.HttpsError('invalid-argument', 'Email is required');
     }
 
-    const lockoutRef = db.collection('accountLockouts').doc(email.toLowerCase());
+    const lockoutRef = db.collection('accountLockouts').doc(email);
     const lockoutDoc = await lockoutRef.get();
 
     if (!lockoutDoc.exists) {
@@ -574,42 +610,51 @@ exports.checkAccountLockout = functions.https.onCall(async (data, context) => {
  */
 exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
   try {
-    const { email } = data;
+    const email = normEmail(data && data.email);
 
-    if (!email) {
+    if (!email || email.includes('/')) {
       throw new functions.https.HttpsError('invalid-argument', 'Email is required');
     }
 
-    const normalizedEmail = email.toLowerCase();
-    const lockoutRef = db.collection('accountLockouts').doc(normalizedEmail);
-    const lockoutDoc = await lockoutRef.get();
-
-    let attemptCount = 1;
-    let lockoutUntil = null;
-
-    if (lockoutDoc.exists) {
-      const data = lockoutDoc.data();
-      attemptCount = (data.attemptCount || 0) + 1;
-
-      // Check if already locked
-      if (data.lockoutUntil && data.lockoutUntil.toDate() > new Date()) {
-        return {
-          isLocked: true,
-          attemptCount,
-          remainingAttempts: 0,
-          lockoutUntil: data.lockoutUntil.toDate().toISOString()
-        };
-      }
+    // Without a fresh CAPTCHA token anyone could lock any customer out (and flood their
+    // inbox with lockout emails) by calling this function in a loop.
+    const turnstileOk = data && data.turnstileToken ? await verifyTurnstileToken(data.turnstileToken) : false;
+    if (!turnstileOk) {
+      throw new functions.https.HttpsError('permission-denied', 'CAPTCHA verification failed. Please try again.');
     }
 
-    // Lock account after 5 failed attempts for 48 hours
-    if (attemptCount >= 5) {
-      lockoutUntil = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours from now
+    const lockoutRef = db.collection('accountLockouts').doc(email);
+    const result = await db.runTransaction(async (tx) => {
+      const lockoutDoc = await tx.get(lockoutRef);
+      let attemptCount = 1;
+      if (lockoutDoc.exists) {
+        const prev = lockoutDoc.data();
+        if (prev.lockoutUntil && prev.lockoutUntil.toDate() > new Date()) {
+          return { isLocked: true, attemptCount: prev.attemptCount || 5, remainingAttempts: 0, lockoutUntil: prev.lockoutUntil.toDate().toISOString(), newlyLocked: false };
+        }
+        attemptCount = (prev.lockoutUntil ? 0 : (prev.attemptCount || 0)) + 1;
+      }
+      const lockoutUntil = attemptCount >= 5 ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null;
+      tx.set(lockoutRef, {
+        email,
+        attemptCount,
+        lastAttempt: FieldValue.serverTimestamp(),
+        lockoutUntil: lockoutUntil ? Timestamp.fromDate(lockoutUntil) : null
+      });
+      return {
+        isLocked: attemptCount >= 5,
+        attemptCount,
+        remainingAttempts: Math.max(0, 5 - attemptCount),
+        lockoutUntil: lockoutUntil ? lockoutUntil.toISOString() : null,
+        newlyLocked: attemptCount === 5,
+      };
+    });
 
-      // Send email notification about lockout
+    // Lock account after 5 failed attempts for 48 hours (one email, when it locks).
+    if (result.newlyLocked) {
       try {
         await sendEmail(
-          normalizedEmail,
+          email,
           'Account Locked - InnoVend',
           brandedEmail({
             preheader: 'Your InnoVend account was locked after 5 failed sign-in attempts.',
@@ -617,30 +662,19 @@ exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
             bodyHtml: `
             <p>Your account has been locked due to 5 failed login attempts.</p>
             <p><strong>Lockout Duration:</strong> 48 hours</p>
-            <p>To unlock your account immediately, please contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a> with a request for a temporary password.</p>
+            <p>To unlock your account sooner, use <strong>Forgot Password</strong> on the Log In screen at innovend.net, or contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
             <p>We take security seriously and this measure helps protect your account.</p>
             <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
           }),
-          'InnoVend - Account Locked\n\nYour account has been locked due to 5 failed login attempts.\nLockout duration: 48 hours.\n\nTo unlock your account immediately, contact hello@innovend.net with a request for a temporary password.\n\nBest regards,\nInnoVend Team'
+          'InnoVend - Account Locked\n\nYour account has been locked due to 5 failed login attempts.\nLockout duration: 48 hours.\n\nTo unlock it sooner, use Forgot Password on the Log In screen at innovend.net, or contact hello@innovend.net.\n\nBest regards,\nInnoVend Team'
         );
       } catch (emailError) {
         console.error('Failed to send lockout email:', emailError);
       }
     }
 
-    await lockoutRef.set({
-      email: normalizedEmail,
-      attemptCount,
-      lastAttempt: FieldValue.serverTimestamp(),
-      lockoutUntil: lockoutUntil ? Timestamp.fromDate(lockoutUntil) : null
-    });
-
-    return {
-      isLocked: attemptCount >= 5,
-      attemptCount,
-      remainingAttempts: Math.max(0, 5 - attemptCount),
-      lockoutUntil: lockoutUntil ? lockoutUntil.toISOString() : null
-    };
+    delete result.newlyLocked;
+    return result;
 
   } catch (error) {
     console.error('Error recording failed login:', error);
@@ -660,12 +694,13 @@ exports.resetFailedLoginAttempts = functions.https.onCall(async (data, context) 
       throw new functions.https.HttpsError('unauthenticated', 'Must be authenticated');
     }
 
-    const { email } = data;
+    // Only the signed in person's own counter (it used to accept any email).
+    const email = normEmail(context.auth.token.email);
     if (!email) {
       throw new functions.https.HttpsError('invalid-argument', 'Email is required');
     }
 
-    const lockoutRef = db.collection('accountLockouts').doc(email.toLowerCase());
+    const lockoutRef = db.collection('accountLockouts').doc(email);
     await lockoutRef.delete();
 
     return { success: true };
@@ -680,56 +715,51 @@ exports.resetFailedLoginAttempts = functions.https.onCall(async (data, context) 
 });
 
 /**
- * Cloud Function to generate and send 2FA code for admin login
+ * Admin sign in, step 2: email a 6 digit code.
+ * The caller must already be signed in with the admin's password (Firebase checked it), so
+ * this cannot be used to probe which emails are admins. The code is bound to this sign in
+ * session (auth_time), stored only as a hash, expires in 10 minutes and allows 5 tries.
  */
 exports.sendAdmin2FACode = withEmail.https.onCall(async (data, context) => {
   try {
-    const { turnstileToken } = data;
-    const email = typeof data.email === 'string' ? data.email.trim() : data.email;
-
-    // Verify Turnstile token first
-    if (!turnstileToken) {
-      throw new functions.https.HttpsError('invalid-argument', 'CAPTCHA verification required');
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'Please sign in with your admin email and password first.');
     }
-
-    const isTurnstileValid = await verifyTurnstileToken(turnstileToken);
-    if (!isTurnstileValid) {
+    if (data && data.turnstileToken && !(await verifyTurnstileToken(data.turnstileToken))) {
       throw new functions.https.HttpsError('permission-denied', 'CAPTCHA verification failed');
     }
 
-    if (!email) {
-      throw new functions.https.HttpsError('invalid-argument', 'Email is required');
-    }
-
-    // Verify user exists and is admin
-    let userDoc = await db.collection('users').where('email', '==', email.toLowerCase()).limit(1).get();
-    if (userDoc.empty && email !== email.toLowerCase()) {
-      userDoc = await db.collection('users').where('email', '==', email).limit(1).get();
-    }
-
-    if (userDoc.empty) {
-      throw new functions.https.HttpsError('not-found', 'User not found');
-    }
-
-    const userData = userDoc.docs[0].data();
-    if (userData.role !== 'admin') {
+    const uid = context.auth.uid;
+    const userSnap = await db.collection('users').doc(uid).get();
+    if (!userSnap.exists || userSnap.data().role !== 'admin') {
       throw new functions.https.HttpsError('permission-denied', 'Not an admin account');
     }
+    const email = normEmail(context.auth.token.email || userSnap.data().email);
+    if (!email) throw new functions.https.HttpsError('failed-precondition', 'This admin account has no email address.');
 
-    // Generate 6-digit code
+    const ref = db.collection('twoFactorCodes').doc(uid);
     const code = generateVerificationCode();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    // Store code in Firestore
-    await db.collection('twoFactorCodes').doc(email.toLowerCase()).set({
-      code,
-      email: email.toLowerCase(),
-      expiresAt: Timestamp.fromDate(expiresAt),
-      used: false,
-      createdAt: FieldValue.serverTimestamp()
+    await db.runTransaction(async (tx) => {
+      const prev = await tx.get(ref);
+      if (prev.exists) {
+        const p = prev.data();
+        const last = p.createdAt ? p.createdAt.toMillis() : 0;
+        if (Date.now() - last < 30 * 1000) {
+          throw new functions.https.HttpsError('resource-exhausted', 'Please wait 30 seconds before asking for another code.');
+        }
+      }
+      tx.set(ref, {
+        codeHash: sha256(code),
+        uid,
+        email,
+        authTime: context.auth.token.auth_time,
+        attempts: 0,
+        expiresAt: Timestamp.fromDate(expiresAt),
+        createdAt: FieldValue.serverTimestamp()
+      });
     });
 
-    // Send email with 2FA code
     const twoFAEmail = buildAdmin2FAEmail(code);
     await sendEmail(email, twoFAEmail.subject, twoFAEmail.html, twoFAEmail.text);
 
@@ -749,44 +779,49 @@ exports.sendAdmin2FACode = withEmail.https.onCall(async (data, context) => {
 });
 
 /**
- * Cloud Function to verify 2FA code for admin login
+ * Admin sign in, step 3: check the code and mark THIS sign in session as 2FA verified
+ * (custom claim "a2f" = recent verified auth_time values). The client then refreshes its
+ * ID token, and only then do the Firestore/Storage rules and admin functions treat it as admin.
  */
 exports.verifyAdmin2FACode = functions.https.onCall(async (data, context) => {
   try {
-    const { code } = data;
-    const email = typeof data.email === 'string' ? data.email.trim() : data.email;
-
-    if (!email || !code) {
-      throw new functions.https.HttpsError('invalid-argument', 'Email and code are required');
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'Please sign in again.');
+    }
+    const code = clean(data && data.code, 12).replace(/\D/g, '');
+    if (code.length !== 6) {
+      throw new functions.https.HttpsError('invalid-argument', 'Enter the 6 digit code from your email.');
     }
 
-    const codeRef = db.collection('twoFactorCodes').doc(email.toLowerCase());
-    const codeDoc = await codeRef.get();
+    const uid = context.auth.uid;
+    const ref = db.collection('twoFactorCodes').doc(uid);
+    const outcome = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return 'missing';
+      const c = snap.data();
+      if (c.authTime !== context.auth.token.auth_time) return 'missing';
+      if (!c.expiresAt || c.expiresAt.toDate() < new Date()) { tx.delete(ref); return 'expired'; }
+      if (safeEqual(sha256(code), c.codeHash || '')) { tx.delete(ref); return 'ok'; }
+      const attempts = (c.attempts || 0) + 1;
+      if (attempts >= MAX_CODE_TRIES) { tx.delete(ref); return 'locked'; }
+      tx.update(ref, { attempts });
+      return `wrong:${MAX_CODE_TRIES - attempts}`;
+    });
 
-    if (!codeDoc.exists) {
-      throw new functions.https.HttpsError('not-found', 'No verification code found');
+    if (outcome === 'missing') throw new functions.https.HttpsError('not-found', 'No active code for this sign in. Please request a new code.');
+    if (outcome === 'expired') throw new functions.https.HttpsError('deadline-exceeded', 'Code has expired. Please request a new one.');
+    if (outcome === 'locked') throw new functions.https.HttpsError('permission-denied', 'Too many wrong codes. Please request a new code.');
+    if (outcome.startsWith('wrong:')) throw new functions.https.HttpsError('invalid-argument', `Invalid verification code. ${outcome.split(':')[1]} tries left.`);
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    if (!userSnap.exists || userSnap.data().role !== 'admin') {
+      throw new functions.https.HttpsError('permission-denied', 'Not an admin account');
     }
-
-    const codeData = codeDoc.data();
-
-    // Check if code was already used
-    if (codeData.used) {
-      throw new functions.https.HttpsError('failed-precondition', 'Code has already been used');
-    }
-
-    // Check if code expired
-    if (codeData.expiresAt.toDate() < new Date()) {
-      await codeRef.delete();
-      throw new functions.https.HttpsError('deadline-exceeded', 'Code has expired');
-    }
-
-    // Verify code matches
-    if (codeData.code !== code.trim()) {
-      throw new functions.https.HttpsError('invalid-argument', 'Invalid verification code');
-    }
-
-    // Mark code as used
-    await codeRef.update({ used: true });
+    const record = await auth.getUser(uid);
+    const claims = record.customClaims || {};
+    const prev = Array.isArray(claims.a2f) ? claims.a2f : [];
+    const a2f = [context.auth.token.auth_time, ...prev.filter((t) => t !== context.auth.token.auth_time)].slice(0, 5);
+    await auth.setCustomUserClaims(uid, { ...claims, a2f });
 
     return {
       success: true,
@@ -804,10 +839,13 @@ exports.verifyAdmin2FACode = functions.https.onCall(async (data, context) => {
 
 /**
  * Cloud Function to send password reset email
+ * The code is stored only as a hash, expires in 1 hour, allows 5 tries and can be
+ * re-sent at most once a minute. The answer never says whether the email has an account.
  */
 exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) => {
+  const generic = { success: true, message: 'If an account exists, a reset email has been sent' };
   try {
-    const { email, turnstileToken } = data;
+    const turnstileToken = data && data.turnstileToken;
 
     // Verify Turnstile token first
     if (!turnstileToken) {
@@ -819,29 +857,34 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
       throw new functions.https.HttpsError('permission-denied', 'CAPTCHA verification failed');
     }
 
-    if (!email) {
+    const normalizedEmail = normEmail(data && data.email);
+    if (!normalizedEmail || normalizedEmail.includes('/')) {
       throw new functions.https.HttpsError('invalid-argument', 'Email is required');
     }
 
-    const normalizedEmail = email.toLowerCase();
-
     // Check if user exists
-    let userRecord;
     try {
-      userRecord = await auth.getUserByEmail(normalizedEmail);
+      await auth.getUserByEmail(normalizedEmail);
     } catch (error) {
       // Don't reveal if email exists or not for security
-      return { success: true, message: 'If an account exists, a reset email has been sent' };
+      return generic;
+    }
+
+    const resetRef = db.collection('passwordResets').doc(normalizedEmail);
+    const prev = await resetRef.get();
+    if (prev.exists && prev.data().createdAt && Date.now() - prev.data().createdAt.toMillis() < 60 * 1000) {
+      return generic; // one email a minute; the earlier code still works
     }
 
     // Generate reset code
     const resetCode = generateVerificationCode();
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-    // Store reset code
-    await db.collection('passwordResets').doc(normalizedEmail).set({
+    // Store only a hash of the code
+    await resetRef.set({
       email: normalizedEmail,
-      resetCode,
+      codeHash: sha256(resetCode),
+      attempts: 0,
       expiresAt: Timestamp.fromDate(expiresAt),
       used: false,
       createdAt: FieldValue.serverTimestamp()
@@ -864,10 +907,7 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
       `InnoVend LLC - Password Reset Request\n\nWe received a request to reset your password. Your verification code is: ${resetCode}\n\nThis code will expire in 1 hour.\n\nIf you didn't request this, please ignore this email or contact us at hello@innovend.net.\n\nBest regards,\nInnoVend Team`
     );
 
-    return {
-      success: true,
-      message: 'If an account exists, a reset email has been sent'
-    };
+    return generic;
 
   } catch (error) {
     console.error('Error sending password reset email:', error);
@@ -883,7 +923,9 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
  */
 exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => {
   try {
-    const { email, resetCode, newPassword } = data;
+    const email = data && data.email;
+    const resetCode = clean(data && data.resetCode, 12).replace(/\D/g, '');
+    const newPassword = data && data.newPassword;
 
     if (!email || !resetCode || !newPassword) {
       throw new functions.https.HttpsError('invalid-argument', 'Email, code, and new password are required');
@@ -892,31 +934,31 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
       throw new functions.https.HttpsError('invalid-argument', PASSWORD_RULE_MSG);
     }
 
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = normEmail(email);
+    if (normalizedEmail.includes('/')) throw new functions.https.HttpsError('invalid-argument', 'Invalid reset code');
     const resetRef = db.collection('passwordResets').doc(normalizedEmail);
-    const resetDoc = await resetRef.get();
 
-    if (!resetDoc.exists) {
-      throw new functions.https.HttpsError('not-found', 'No reset request found');
-    }
+    // Check and burn the code atomically: 5 wrong tries kill it, so the 6 digit
+    // code cannot be brute forced within its 1 hour window.
+    const outcome = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(resetRef);
+      if (!snap.exists) return 'missing';
+      const r = snap.data();
+      if (r.used) return 'used';
+      if (!r.expiresAt || r.expiresAt.toDate() < new Date()) { tx.delete(resetRef); return 'expired'; }
+      const ok = r.codeHash ? safeEqual(sha256(resetCode), r.codeHash) : safeEqual(resetCode, r.resetCode || '');
+      if (ok) { tx.update(resetRef, { used: true, codeHash: '', resetCode: FieldValue.delete() }); return 'ok'; }
+      const attempts = (r.attempts || 0) + 1;
+      if (attempts >= MAX_CODE_TRIES) { tx.delete(resetRef); return 'locked'; }
+      tx.update(resetRef, { attempts });
+      return 'wrong';
+    });
 
-    const resetData = resetDoc.data();
-
-    // Check if code was already used
-    if (resetData.used) {
-      throw new functions.https.HttpsError('failed-precondition', 'Reset code has already been used');
-    }
-
-    // Check if code expired
-    if (resetData.expiresAt.toDate() < new Date()) {
-      await resetRef.delete();
-      throw new functions.https.HttpsError('deadline-exceeded', 'Reset code has expired');
-    }
-
-    // Verify code matches
-    if (resetData.resetCode !== resetCode.trim()) {
-      throw new functions.https.HttpsError('invalid-argument', 'Invalid reset code');
-    }
+    if (outcome === 'missing') throw new functions.https.HttpsError('not-found', 'Invalid reset code. Please request a new one.');
+    if (outcome === 'used') throw new functions.https.HttpsError('failed-precondition', 'Reset code has already been used');
+    if (outcome === 'expired') throw new functions.https.HttpsError('deadline-exceeded', 'Reset code has expired');
+    if (outcome === 'locked') throw new functions.https.HttpsError('deadline-exceeded', 'Too many wrong codes. This reset code has expired, please request a new one.');
+    if (outcome === 'wrong') throw new functions.https.HttpsError('invalid-argument', 'Invalid reset code');
 
     // Update password in Firebase Auth
     let userRecord;
@@ -925,12 +967,11 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
       await auth.updateUser(userRecord.uid, {
         password: newPassword
       });
+      // Sign the account out everywhere else.
+      await auth.revokeRefreshTokens(userRecord.uid);
     } catch (error) {
       throw new functions.https.HttpsError('internal', 'Failed to update password');
     }
-
-    // Mark reset code as used
-    await resetRef.update({ used: true });
 
     // Clear any account lockouts
     await db.collection('accountLockouts').doc(normalizedEmail).delete();
@@ -944,19 +985,23 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
     });
 
     // Send confirmation email
-    await sendEmail(
-      normalizedEmail,
-      'Password Successfully Reset - InnoVend',
-      brandedEmail({
-        preheader: 'Your InnoVend password was just changed.',
-        title: 'Password Reset Successful',
-        bodyHtml: `
-        <p>Your password has been successfully reset.</p>
-        <p style="margin:0;">Best regards,<br>InnoVend Team</p>
-        ${noticeBox('<strong>Didn\'t make this change?</strong> Contact us immediately at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.')}`
-      }),
-      'InnoVend LLC - Password Reset Successful\n\nYour password has been successfully reset.\n\nIf you did not make this change, please contact us immediately at hello@innovend.net.\n\nBest regards,\nInnoVend Team'
-    );
+    try {
+      await sendEmail(
+        normalizedEmail,
+        'Password Successfully Reset - InnoVend',
+        brandedEmail({
+          preheader: 'Your InnoVend password was just changed.',
+          title: 'Password Reset Successful',
+          bodyHtml: `
+          <p>Your password has been successfully reset.</p>
+          <p style="margin:0;">Best regards,<br>InnoVend Team</p>
+          ${noticeBox('<strong>Didn\'t make this change?</strong> Contact us immediately at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.')}`
+        }),
+        'InnoVend LLC - Password Reset Successful\n\nYour password has been successfully reset.\n\nIf you did not make this change, please contact us immediately at hello@innovend.net.\n\nBest regards,\nInnoVend Team'
+      );
+    } catch (emailError) {
+      console.error('Password reset confirmation email failed:', emailError);
+    }
 
     return {
       success: true,
@@ -972,47 +1017,35 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
   }
 });
 
+function serviceRequestConfirmationEmail(r) {
+  return {
+    subject: 'Service Request Received - InnoVend',
+    html: brandedEmail({
+      preheader: "We've received your service request. Here's what happens next.",
+      title: 'Thank You for Your Interest!',
+      bodyHtml: `
+      <p>Dear ${escapeHtml(r.firstName)} ${escapeHtml(r.lastName)},</p>
+      <p>We've received your service request for <strong>${escapeHtml(r.businessName)}</strong> and are excited to work with you!</p>
+      <p style="margin:8px 0 8px 0;font-size:18px;font-weight:700;"><strong>What's Next?</strong></p>
+      <ul>
+        <li>Our team will review your request within 3 business days</li>
+        <li>We'll contact you to discuss machine placement options</li>
+        <li>We'll schedule a site visit to assess the best location</li>
+      </ul>
+      <p>In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
+      <p style="margin:0;">Best regards,<br>The InnoVend Team</p>
+      <p class="t-muted" style="margin:16px 0 0 0;color:#64748b;font-size:13px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
+    }),
+    text: `InnoVend LLC - Thank You for Your Interest!\n\nDear ${r.firstName || ''} ${r.lastName || ''},\n\nWe've received your service request for ${r.businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 3 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`,
+  };
+}
+
 /**
- * Cloud Function to send service request confirmation email
+ * Kept so older open tabs do not error. It no longer sends anything: it used to email
+ * any address with any name on request (an open spam relay). The confirmation now goes
+ * out from onNewServiceRequest after the CAPTCHA on the saved request is verified.
  */
-exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, context) => {
-  try {
-    const { email, firstName, lastName, businessName } = data;
-
-    if (!email) {
-      throw new functions.https.HttpsError('invalid-argument', 'Email is required');
-    }
-
-    await sendEmail(
-      email,
-      'Service Request Received - InnoVend',
-      brandedEmail({
-        preheader: "We've received your service request. Here's what happens next.",
-        title: 'Thank You for Your Interest!',
-        bodyHtml: `
-        <p>Dear ${escapeHtml(firstName)} ${escapeHtml(lastName)},</p>
-        <p>We've received your service request for <strong>${escapeHtml(businessName)}</strong> and are excited to work with you!</p>
-        <p style="margin:8px 0 8px 0;font-size:18px;font-weight:700;"><strong>What's Next?</strong></p>
-        <ul>
-          <li>Our team will review your request within 3 business days</li>
-          <li>We'll contact you to discuss machine placement options</li>
-          <li>We'll schedule a site visit to assess the best location</li>
-        </ul>
-        <p>In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net">hello@innovend.net</a> or call us.</p>
-        <p style="margin:0;">Best regards,<br>The InnoVend Team</p>
-        <p class="t-muted" style="margin:16px 0 0 0;color:#64748b;font-size:13px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
-      }),
-      `InnoVend LLC - Thank You for Your Interest!\n\nDear ${firstName || ''} ${lastName || ''},\n\nWe've received your service request for ${businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 3 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`
-    );
-
-    return { success: true };
-
-  } catch (error) {
-    console.error('Error sending service request confirmation:', error);
-    // Don't throw - email failure shouldn't block request submission
-    return { success: false };
-  }
-});
+exports.sendServiceRequestConfirmation = functions.https.onCall(async () => ({ success: true }));
 
 /**
  * Firestore trigger: notify admins (Settings > Notifications in the admin portal)
@@ -1024,6 +1057,20 @@ exports.onNewServiceRequest = withEmail.firestore
     const { notifyAdmins, formatPhone, logActivity } = onboarding._helpers;
     try {
       const r = snap.data();
+      // The public form carries a Cloudflare Turnstile token. Verify it once here, then drop it.
+      // If Cloudflare itself cannot be reached, let the request through rather than lose a lead.
+      const human = r.turnstileToken ? await verifyTurnstileToken(r.turnstileToken, true) : false;
+      await snap.ref.update({ turnstileToken: FieldValue.delete(), captchaVerified: human, ...(human ? {} : { status: 'spam' }) });
+      if (!human) {
+        console.warn(`Service request ${context.params.requestId} failed CAPTCHA, marked as spam`);
+        await logActivity('service_request_spam', `Blocked a service request that failed the CAPTCHA (${clean(r.email, 80)})`, { requestId: context.params.requestId });
+        return { success: false };
+      }
+      const confirmTo = normEmail(r.email);
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmTo)) {
+        const conf = serviceRequestConfirmationEmail(r);
+        sendEmail(confirmTo, conf.subject, conf.html, conf.text).catch((e) => console.error('Service request confirmation failed:', e));
+      }
       const other = (v, o) => (v === 'Other' && o ? `Other: ${o}` : v);
       await notifyAdmins(
         `New service request: ${r.businessName || 'website'} - InnoVend`,
@@ -1071,7 +1118,7 @@ exports.onNewFeedback = withEmail.firestore
           ['Details', f.description],
         ]
       );
-      await logActivity('feedback', `${f.type || 'Feedback'}: ${f.subject || ''}`, { feedbackId: context.params.feedbackId });
+      await logActivity('feedback', `${f.type || 'Feedback'}: ${f.subject || String(f.description || '').slice(0, 60)}`, { feedbackId: context.params.feedbackId });
       return { success: true };
     } catch (error) {
       console.error('Error notifying admin of feedback:', error);
@@ -1095,7 +1142,9 @@ exports.onFailedAdminLogin = withEmail.firestore
         .where('timestamp', '>', Timestamp.fromDate(new Date(Date.now() - 60 * 60 * 1000)))
         .get();
 
-      if (recentFailures.size >= 3) {
+      // Alert at the 3rd failure in an hour and then every 10th, so a flood of fake
+      // failures cannot flood the admin inbox.
+      if (recentFailures.size === 3 || (recentFailures.size > 3 && recentFailures.size % 10 === 0)) {
         await sendEmail(
           adminEmail,
           'Security Alert: Multiple Failed Admin Login Attempts - InnoVend',
@@ -1127,7 +1176,11 @@ exports.onFailedAdminLogin = withEmail.firestore
  */
 exports.trackAnalytics = functions.https.onCall(async (data, context) => {
   try {
-    const { page, section, sessionId, referrer, userAgent } = data;
+    const page = clean(data && data.page, 200);
+    const section = clean(data && data.section, 100);
+    const sessionId = clean(data && data.sessionId, 80);
+    const referrer = clean(data && data.referrer, 200);
+    const userAgent = clean(data && data.userAgent, 300);
 
     // Don't track admin views
     if (page && page.includes('/admin')) {
@@ -1156,9 +1209,11 @@ exports.trackAnalytics = functions.https.onCall(async (data, context) => {
  */
 exports.updateLiveViewer = functions.https.onCall(async (data, context) => {
   try {
-    const { sessionId, page, section } = data;
+    const sessionId = clean(data && data.sessionId, 80);
+    const page = clean(data && data.page, 200);
+    const section = clean(data && data.section, 100);
 
-    if (!sessionId) {
+    if (!/^session_[A-Za-z0-9_]{4,70}$/.test(sessionId)) {
       return { success: false, error: 'Session ID required' };
     }
 
@@ -1188,9 +1243,9 @@ exports.updateLiveViewer = functions.https.onCall(async (data, context) => {
  */
 exports.removeLiveViewer = functions.https.onCall(async (data, context) => {
   try {
-    const { sessionId } = data;
+    const sessionId = clean(data && data.sessionId, 80);
 
-    if (!sessionId) {
+    if (!/^session_[A-Za-z0-9_]{4,70}$/.test(sessionId)) {
       return { success: false, error: 'Session ID required' };
     }
 

@@ -13,10 +13,23 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    // Admin = admin role AND email 2FA finished in this sign in session. verifyAdmin2FACode
+    // puts the session's auth_time in the "a2f" claim; signing in with only the password
+    // (for example straight through the Firebase API) gives a new auth_time, so no admin rights.
+    function hasAdmin2FA() {
+      return request.auth.token.auth_time in request.auth.token.get('a2f', []);
+    }
+
     function isAdmin() {
       return isAuthenticated() &&
+             hasAdmin2FA() &&
              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
              me().role == 'admin';
+    }
+
+    // Optional string field no longer than max characters.
+    function optStr(d, f, max) {
+      return !(f in d) || (d[f] is string && d[f].size() <= max);
     }
 
     function isOwner(userId) {
@@ -78,19 +91,56 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Public "Request Services" form.
+    // Public "Request Services" form: only the form's own fields, sane sizes, always "pending".
     match /serviceRequests/{requestId} {
-      allow create: if request.resource.data.keys().size() < 40 &&
-                    request.resource.data.get('email', '') is string &&
-                    request.resource.data.get('email', '').size() < 200;
+      allow create: if request.resource.data.keys().hasOnly([
+                      'email', 'firstName', 'lastName', 'businessName', 'address', 'city', 'state', 'zip', 'phone',
+                      'contactMethod', 'contactMethodOther', 'locationType', 'locationTypeOther', 'hasVending',
+                      'dailyPeopleCount', 'hearAbout', 'referral', 'additionalInfo', 'termsAgreed', 'finalTermsAgreed',
+                      'turnstileToken', 'submittedAt', 'status']) &&
+                    request.resource.data.email is string &&
+                    request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+                    request.resource.data.email.size() <= 200 &&
+                    request.resource.data.status == 'pending' &&
+                    request.resource.data.submittedAt == request.time &&
+                    optStr(request.resource.data, 'firstName', 60) &&
+                    optStr(request.resource.data, 'lastName', 60) &&
+                    optStr(request.resource.data, 'businessName', 120) &&
+                    optStr(request.resource.data, 'address', 200) &&
+                    optStr(request.resource.data, 'city', 80) &&
+                    optStr(request.resource.data, 'state', 2) &&
+                    optStr(request.resource.data, 'zip', 10) &&
+                    optStr(request.resource.data, 'phone', 15) &&
+                    optStr(request.resource.data, 'contactMethod', 20) &&
+                    optStr(request.resource.data, 'contactMethodOther', 120) &&
+                    optStr(request.resource.data, 'locationType', 40) &&
+                    optStr(request.resource.data, 'locationTypeOther', 120) &&
+                    optStr(request.resource.data, 'hasVending', 10) &&
+                    optStr(request.resource.data, 'dailyPeopleCount', 20) &&
+                    optStr(request.resource.data, 'hearAbout', 200) &&
+                    optStr(request.resource.data, 'referral', 200) &&
+                    optStr(request.resource.data, 'additionalInfo', 2000) &&
+                    optStr(request.resource.data, 'turnstileToken', 4096);
       allow read, update, delete: if isAdmin();
     }
 
-    // Feedback / bug report form.
+    // Feedback / bug report form. Signed in people can only file it as themselves.
     match /feedback/{feedbackId} {
-      allow create: if request.resource.data.keys().size() < 30 &&
-                    request.resource.data.get('description', '') is string &&
-                    request.resource.data.get('description', '').size() < 10000;
+      allow create: if request.resource.data.keys().hasOnly([
+                      'type', 'subject', 'description', 'contactEmail', 'userId', 'userEmail',
+                      'timestamp', 'submittedAt', 'status', 'userAgent', 'url']) &&
+                    request.resource.data.description is string &&
+                    request.resource.data.description.size() >= 10 &&
+                    request.resource.data.description.size() <= 5000 &&
+                    request.resource.data.get('status', 'new') == 'new' &&
+                    (request.resource.data.get('userId', null) == null ||
+                     (isAuthenticated() && request.resource.data.userId == request.auth.uid)) &&
+                    optStr(request.resource.data, 'type', 20) &&
+                    optStr(request.resource.data, 'subject', 200) &&
+                    optStr(request.resource.data, 'contactEmail', 200) &&
+                    optStr(request.resource.data, 'userEmail', 200) &&
+                    optStr(request.resource.data, 'userAgent', 400) &&
+                    optStr(request.resource.data, 'url', 500);
       allow read, update, delete: if isAdmin();
     }
 
@@ -102,6 +152,8 @@ service cloud.firestore {
                     request.resource.data.status == 'new' &&
                     request.resource.data.get('message', '') is string &&
                     request.resource.data.get('message', '').size() < 5000 &&
+                    optStr(request.resource.data, 'subject', 200) &&
+                    optStr(request.resource.data, 'preferredTime', 200) &&
                     request.resource.data.keys().size() < 25;
       allow read: if isAdmin() ||
                   (isActiveClient() &&
@@ -113,9 +165,9 @@ service cloud.firestore {
     // Documents vault: admins manage; a client reads only files shared with their own business.
     match /clientDocuments/{docId} {
       allow read: if isAdmin() ||
-        (isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (isActiveClient() &&
          resource.data.visibleToClient == true &&
-         me().businessId != null && resource.data.businessId == me().businessId);
+         myBusinessId() != '' && resource.data.businessId == myBusinessId());
       allow create, update, delete: if isAdmin();
     }
 

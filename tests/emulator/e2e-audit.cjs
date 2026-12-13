@@ -1,0 +1,184 @@
+// Site audit checks (Dec 13 2026): public page, nav highlight, request form, feedback,
+// admin sign in with the emailed code, and the 2FA claim enforced by the database rules.
+// Run against the emulators only (see README).
+// Uses Playwright if installed; otherwise playwright-core with the installed Chrome (PW_CHANNEL=chrome).
+const { chromium } = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
+const fs = require('fs');
+const path = require('path');
+const BASE = 'http://127.0.0.1:5173';
+const shots = process.env.SHOTS || path.join(require('os').tmpdir(), 'innovend-shots-audit');
+fs.mkdirSync(shots, { recursive: true });
+const results = [];
+const check = (name, ok, extra = '') => { results.push({ name, ok }); console.log(ok ? 'PASS' : 'FAIL', name, extra); };
+const emails = () => (fs.existsSync('/tmp/emails.jsonl') ? fs.readFileSync('/tmp/emails.jsonl', 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
+const adminCode = () => { const m = emails().filter((e) => /admin code/i.test(e.subject)).pop(); return m && m.subject.match(/(\d{6})/)[1]; };
+const restSignIn = async (email, password) => (await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) })).json();
+const fsGet = (p, token) => fetch(`http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/${p}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }).then((r) => r.status);
+const fsCreate = (coll, token, fields) => fetch(`http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/${coll}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ fields }) }).then((r) => r.status);
+
+async function scrollToSection(page, id) {
+  await page.evaluate((i) => document.getElementById(i).scrollIntoView({ block: 'start' }), id);
+  await page.waitForTimeout(400);
+  return page.evaluate(() => document.querySelector('nav [data-active="true"]')?.textContent?.trim() || '(none)');
+}
+
+async function adminLogin(page) {
+  await page.goto(`${BASE}/admin-access-secure-portal`);
+  await page.waitForSelector('[data-testid=admin-login-modal]');
+  await page.fill('[data-testid=admin-login-modal] input[type=email]', 'admin@innovend.test');
+  await page.fill('[data-testid=admin-login-modal] input[type=password]', 'AdminPass123');
+  await page.waitForSelector('[data-testid=admin-send-code]:not([disabled])', { timeout: 30000 });
+  const before = emails().length;
+  await page.click('[data-testid=admin-send-code]');
+  await page.waitForSelector('[data-testid=admin-code]', { timeout: 30000 });
+  for (let i = 0; i < 40 && emails().length === before; i++) await page.waitForTimeout(250);
+  return adminCode();
+}
+
+(async () => {
+  const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL, headless: true } : {});
+  const errors = [];
+  const watch = (p) => p.on('pageerror', (e) => errors.push(e.message));
+
+  // ---------------- Public page, desktop
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await desk.addInitScript(() => localStorage.setItem('cookieConsent', 'accepted'));
+  const p = await desk.newPage(); watch(p);
+  await p.goto(BASE); await p.waitForSelector('[data-testid=hero]');
+  const w1 = await p.textContent('[data-testid=rotating-word]');
+  await p.waitForTimeout(2600);
+  const w2 = await p.textContent('[data-testid=rotating-word]');
+  check('headline word rotates', w1 !== w2, `${w1} -> ${w2}`);
+  check('h1 reads the full headline for screen readers', /Free Vending Machines for Your Business/.test(await p.textContent('h1')));
+  await p.screenshot({ path: `${shots}/01-hero-desktop.png` });
+  const expect = { about: 'About', services: 'Services', machines: 'Machines', products: 'Products', faq: 'FAQ' };
+  for (const [id, label] of Object.entries(expect)) {
+    const got = await scrollToSection(p, id);
+    check(`nav highlights ${label} when reading #${id}`, got === label, `got ${got}`);
+    if (id === 'services' || id === 'machines') await p.screenshot({ path: `${shots}/02-nav-${id}.png` });
+  }
+  await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(400);
+  check('nothing highlighted at the top of the page', (await p.$('nav [data-active="true"]')) === null);
+  await p.click('nav a:has-text("Machines")'); await p.waitForTimeout(1200);
+  check('clicking Machines scrolls there and highlights it', (await p.evaluate(() => document.querySelector('nav [data-active="true"]')?.textContent)) === 'Machines');
+  check('hash updates to #machines', (await p.evaluate(() => location.hash)) === '#machines');
+  await p.screenshot({ path: `${shots}/03-full-desktop.png`, fullPage: true });
+
+  // FAQ accordion
+  await p.click('#faq button:has-text("How does InnoVend make money?")');
+  check('FAQ opens', await p.isVisible('text=We buy products wholesale'));
+
+  // ---------------- Service request form
+  await p.click('nav button:has-text("Request a Machine")');
+  await p.waitForSelector('[data-testid=service-request-modal]');
+  await p.fill('[data-testid=service-request-modal] input[type=email]', 'lead@gym.test');
+  await p.check('[data-testid=service-request-modal] input[type=checkbox]');
+  await p.click('[data-testid=sr-next-1]');
+  const m = '[data-testid=service-request-modal]';
+  await p.fill(`${m} input[autocomplete=given-name]`, 'Lena');
+  await p.fill(`${m} input[autocomplete=family-name]`, 'Park');
+  await p.fill(`${m} input[autocomplete=organization]`, 'Park Fitness LLC');
+  await p.fill(`${m} input[autocomplete=address-line1]`, '200 Gym Way');
+  await p.fill(`${m} input[autocomplete=address-level2]`, 'Gaithersburg');
+  await p.fill(`${m} input[autocomplete=postal-code]`, '20878');
+  await p.fill(`${m} input[type=tel]`, '(301) 555-2222');
+  check('pasted phone with dashes keeps all 10 digits', (await p.inputValue(`${m} input[type=tel]`)) === '3015552222');
+  await p.check(`${m} input[type=radio][value=Email]`);
+  await p.check(`${m} input[type=radio][value="Gym or Fitness Center"]`);
+  await p.check(`${m} input[type=radio][value=No]`);
+  await p.check(`${m} input[type=radio][value="100-250"]`);
+  await p.click('[data-testid=sr-next-2]');
+  if (!(await p.isVisible('[data-testid=sr-next-3]'))) { await p.screenshot({ path: `${shots}/fail-step2.png`, fullPage: true }); console.log(await p.evaluate(() => [...document.querySelectorAll('[data-testid=service-request-modal] input')].map((i) => `${i.type}:${i.value}:${i.checked}`).join(' | '))); }
+  await p.click('[data-testid=sr-next-3]');
+  await p.check(`${m} input[type=checkbox]`);
+  await p.waitForSelector('[data-testid=sr-submit]:not([disabled])', { timeout: 30000 });
+  await p.screenshot({ path: `${shots}/04-request-review.png` });
+  const mailsBefore = emails().length;
+  await p.click('[data-testid=sr-submit]');
+  await p.waitForSelector('[data-testid=success-modal]', { timeout: 20000 });
+  check('service request submits', true);
+  for (let i = 0; i < 40 && !emails().slice(mailsBefore).some((e) => e.to.includes('lead@gym.test')); i++) await p.waitForTimeout(250);
+  check('visitor gets a confirmation email (sent by the server)', emails().slice(mailsBefore).some((e) => e.to.includes('lead@gym.test')));
+  await p.click('[data-testid=success-modal] button:has-text("Done")');
+
+  // ---------------- Feedback
+  await p.click('footer button:has-text("Report a Website Issue")');
+  await p.fill('[data-testid=feedback-modal] textarea', 'The FAQ arrow looks off on my tablet.');
+  await p.click('[data-testid=feedback-modal] button[type=submit]');
+  await p.waitForSelector('text=Your report was sent', { timeout: 15000 });
+  check('feedback submits', true);
+
+  // ---------------- Rules: forms reject junk
+  check('rules: request with extra field rejected', (await fsCreate('serviceRequests', null, { email: { stringValue: 'a@b.co' }, status: { stringValue: 'pending' }, isVip: { booleanValue: true } })) === 403);
+  check('rules: feedback spoofing another userId rejected', (await fsCreate('feedback', null, { description: { stringValue: 'long enough text' }, userId: { stringValue: 'someone' } })) === 403);
+
+  // ---------------- Admin: password alone is not enough
+  const tok = await restSignIn('admin@innovend.test', 'AdminPass123');
+  check('rules: admin password-only token cannot list users', (await fsGet('users', tok.idToken)) === 403);
+  check('rules: admin password-only token cannot read service requests', (await fsGet('serviceRequests', tok.idToken)) === 403);
+
+  const a = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await a.addInitScript(() => localStorage.setItem('cookieConsent', 'accepted'));
+  const ap = await a.newPage(); watch(ap);
+  // A session without the code (old style) gets signed out and sees no portal.
+  await ap.goto(BASE); await ap.waitForSelector('[data-testid=hero]');
+  await ap.evaluate(() => window.__innovendTest.signIn('admin@innovend.test', 'AdminPass123'));
+  await ap.waitForTimeout(2500);
+  check('password-only admin session is signed out by the app', await ap.isVisible('nav button:has-text("Client Log In")'));
+
+  const code = await adminLogin(ap);
+  check('admin code email arrives', !!code);
+  await ap.fill('[data-testid=admin-code]', '000000');
+  await ap.click('[data-testid=admin-verify]');
+  await ap.waitForSelector('[data-testid=admin-login-modal] [role=alert]', { timeout: 15000 });
+  check('wrong code rejected', true, await ap.textContent('[data-testid=admin-login-modal] [role=alert]'));
+  await ap.fill('[data-testid=admin-code]', code);
+  await ap.click('[data-testid=admin-verify]');
+  await ap.waitForSelector('[data-testid=admin-portal]', { timeout: 30000 });
+  check('admin portal opens after the code', true);
+  check('header names the Admin Portal (not Home)', (await ap.textContent('[data-testid=portal-indicator]')).includes('Admin Portal'));
+  check('no section highlighted inside the portal', (await ap.$('nav [data-active="true"]')) === null);
+  await ap.screenshot({ path: `${shots}/05-admin-portal.png` });
+  // Feedback inbox shows both the seeded and the new report
+  const inboxBtn = ap.locator('button:has-text("Inbox")').first();
+  if (await inboxBtn.count()) {
+    await inboxBtn.click();
+    await ap.click('button:has-text("Website feedback")').catch(() => {});
+    await ap.waitForTimeout(800);
+    check('admin inbox lists website feedback', (await ap.locator('text=The FAQ arrow looks off').count()) > 0 && (await ap.locator('text=Menu broken').count()) > 0);
+    await ap.screenshot({ path: `${shots}/06-admin-feedback.png` });
+  }
+  // Back to website, then return
+  await ap.click('nav button:has-text("Back to Website")');
+  await ap.waitForSelector('[data-testid=hero]');
+  check('Back to Website shows the public page', true);
+
+  // ---------------- Mobile
+  const mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await mob.addInitScript(() => localStorage.setItem('cookieConsent', 'accepted'));
+  const mp = await mob.newPage(); watch(mp);
+  await mp.goto(BASE); await mp.waitForSelector('[data-testid=hero]');
+  await mp.screenshot({ path: `${shots}/07-hero-mobile.png` });
+  await mp.click('button[aria-controls=mobile-menu]');
+  await mp.screenshot({ path: `${shots}/08-menu-mobile.png` });
+  await mp.click('#mobile-menu a:has-text("Services")'); await mp.waitForTimeout(1200);
+  check('mobile menu closes and goes to Services', !(await mp.isVisible('#mobile-menu')) && (await mp.evaluate(() => location.hash)) === '#services');
+  const overflow = await mp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  check('no sideways scrolling on a phone', !overflow);
+  await mp.screenshot({ path: `${shots}/09-full-mobile.png`, fullPage: true });
+
+  for (const width of [768, 1024, 1280]) {
+    const t = await browser.newContext({ viewport: { width, height: 900 } });
+    await t.addInitScript(() => localStorage.setItem('cookieConsent', 'accepted'));
+    const tp = await t.newPage(); await tp.goto(BASE); await tp.waitForSelector('[data-testid=hero]');
+    check(`no sideways scrolling at ${width}px`, !(await tp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+    const box = await tp.evaluate(() => { const r = document.querySelector('[data-testid=rotating-word] span').getBoundingClientRect(); return r.width > 20 && r.height > 20; });
+    check(`rotating word has size at ${width}px`, box);
+    await t.close();
+  }
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await browser.close();
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} passed. Screenshots: ${shots}`);
+  process.exit(failed.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

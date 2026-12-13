@@ -1,4 +1,4 @@
-const { chromium } = require('playwright');
+const { chromium } = (() => { try { return require('playwright'); } catch { return require('playwright-core'); } })();
 const fs = require('fs');
 const BASE = 'http://127.0.0.1:5173';
 const shots = require('path').join(require('os').tmpdir(), 'innovend-shots-v2');
@@ -9,15 +9,24 @@ const lastCode = (to) => { const m = emails().filter((e) => /activation code/i.t
 const initAdmin = () => { localStorage.setItem('cookieConsent', 'accepted'); localStorage.setItem('lastSeenVersion', '1.3.0'); };
 const init = () => {}; // first time visitor: no cookie choice, never saw What's New
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await ctx.addInitScript(initAdmin);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.goto(BASE); await page.waitForTimeout(2500);
-  await page.evaluate(() => localStorage.setItem('viewMode', 'admin'));
-  await page.evaluate(() => window.__innovendTest.signIn('admin@innovend.test', 'AdminPass123'));
+  // Admin sign in now needs the emailed code (password alone gives no admin rights).
+  await page.goto(`${BASE}/admin-access-secure-portal`);
+  await page.fill('[data-testid=admin-login-modal] input[type=email]', 'admin@innovend.test');
+  await page.fill('[data-testid=admin-login-modal] input[type=password]', 'AdminPass123');
+  await page.waitForSelector('[data-testid=admin-send-code]:not([disabled])', { timeout: 30000 });
+  const n0 = emails().length;
+  await page.click('[data-testid=admin-send-code]');
+  await page.waitForSelector('[data-testid=admin-code]', { timeout: 30000 });
+  for (let i = 0; i < 40 && emails().length === n0; i++) await page.waitForTimeout(250);
+  await page.fill('[data-testid=admin-code]', emails().filter((e) => /admin code/i.test(e.subject)).pop().subject.match(/(\d{6})/)[1]);
+  await page.click('[data-testid=admin-verify]');
   await page.waitForSelector('[data-testid=admin-portal]', { timeout: 30000 });
 
   // ---- ADMIN INVITE

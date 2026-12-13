@@ -91,8 +91,16 @@ function formatPhone(digits) {
   return d;
 }
 
+// Admin rights need the admin role AND an email 2FA finished in this sign in session
+// (custom claim "a2f" holds verified auth_time values; see verifyAdmin2FACode in index.js).
+function hasAdmin2FA(context) {
+  const t = context.auth && context.auth.token;
+  return !!t && Array.isArray(t.a2f) && t.a2f.includes(t.auth_time);
+}
+
 async function requireAdmin(context) {
   if (!context.auth) throw new HttpsError('unauthenticated', 'Please sign in.');
+  if (!hasAdmin2FA(context)) throw new HttpsError('permission-denied', 'Please sign in to the admin portal again (2FA needed).');
   const snap = await db.collection('users').doc(context.auth.uid).get();
   if (!snap.exists || snap.data().role !== 'admin') {
     throw new HttpsError('permission-denied', 'Only InnoVend admins can do this.');
@@ -893,10 +901,20 @@ const REQUEST_TYPES = {
   other: 'Other',
 };
 
+/** Email on file for a portal user (never trust the email typed into a request document). */
+async function userEmailOf(uid) {
+  if (!uid) return '';
+  try {
+    const u = await db.collection('users').doc(String(uid)).get();
+    return u.exists && isEmail(u.data().email) ? String(u.data().email).toLowerCase() : '';
+  } catch (e) { return ''; }
+}
+
 exports.onNewClientRequest = withEmail.firestore
   .document('clientRequests/{requestId}')
   .onCreate(async (snap, context) => {
     const r = snap.data();
+    const replyTo = await userEmailOf(r.userId);
     const machineText = await machineLabelById(r.machineId);
     const typeLabel = REQUEST_TYPES[r.type] || 'Request';
     try {
@@ -913,8 +931,8 @@ exports.onNewClientRequest = withEmail.firestore
       console.error('Admin notify (client request) failed', e);
     }
     try {
-      if (isEmail(r.userEmail)) {
-        await sendEmail(r.userEmail, `We got your request: ${typeLabel}`, layout('Request received', `
+      if (replyTo) {
+        await sendEmail(replyTo, `We got your request: ${typeLabel}`, layout('Request received', `
           <p>Hi ${esc(r.userName || '')},</p>
           <p>Thanks, we received your <b>${esc(typeLabel.toLowerCase())}</b>${machineText ? ` for machine <b>${esc(machineText)}</b>` : ''}. We usually respond within 3 business days${r.urgency === 'urgent' ? ', and urgent issues are handled first' : ''}.</p>
           ${rows([['Subject', r.subject], ['Details', r.message]])}
@@ -933,10 +951,11 @@ exports.onClientRequestUpdated = withEmail.firestore
   .onUpdate(async (change) => {
     const before = change.before.data();
     const after = change.after.data();
-    if (!isEmail(after.userEmail)) return null;
     const newReply = (after.adminReply || '').trim() && (after.adminReply || '').trim() !== (before.adminReply || '').trim();
     const newStatus = before.status !== after.status && ['in-progress', 'resolved', 'closed'].includes(after.status);
     if (!newReply && !newStatus) return null;
+    const to = await userEmailOf(after.userId);
+    if (!to) return null;
     const label = { 'in-progress': 'being worked on', resolved: 'resolved', closed: 'closed' }[after.status] || 'updated';
     const what = after.subject || REQUEST_TYPES[after.type] || 'request';
     const subject = newReply
@@ -944,7 +963,7 @@ exports.onClientRequestUpdated = withEmail.firestore
       : `Update on your InnoVend request: ${label}`;
     const title = newReply ? 'You have a reply from InnoVend' : `Your request is ${label}`;
     try {
-      await sendEmail(after.userEmail, subject, layout(title, `
+      await sendEmail(to, subject, layout(title, `
         <p>Hi ${esc(after.userName || '')},</p>
         <p>About your request "<b>${esc(what)}</b>"${newStatus || after.status ? ` (now <b>${esc(label)}</b>)` : ''}:</p>
         ${after.adminReply ? `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(after.adminReply)}</p>` : ''}

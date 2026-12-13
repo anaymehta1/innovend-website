@@ -41,14 +41,15 @@ export function BackToTopButton() {
 }
 
 // Cookie Consent Banner Component
-export function CookieConsent({ onLearnMore }) {
+export function CookieConsent({ onLearnMore, onDecline }) {
   const [showBanner, setShowBanner] = useState(false);
 
   useEffect(() => {
     const consent = localStorage.getItem('cookieConsent');
     if (!consent) {
       // Show banner after 2 seconds
-      setTimeout(() => setShowBanner(true), 2000);
+      const t = setTimeout(() => setShowBanner(true), 2000);
+      return () => clearTimeout(t);
     }
   }, []);
 
@@ -60,6 +61,7 @@ export function CookieConsent({ onLearnMore }) {
   const declineCookies = () => {
     localStorage.setItem('cookieConsent', 'declined');
     setShowBanner(false);
+    if (onDecline) onDecline();
   };
 
   if (!showBanner) return null;
@@ -72,9 +74,9 @@ export function CookieConsent({ onLearnMore }) {
             <div className="flex items-start space-x-4 flex-1">
               <Cookie className="w-8 h-8 text-blue-400 flex-shrink-0 mt-1" />
               <div>
-                <h3 className="font-bold text-lg mb-1">We use cookies</h3>
+                <h3 className="font-bold text-lg mb-1">Your privacy</h3>
                 <p className="text-gray-300 text-sm leading-relaxed">
-                  We use cookies and similar technologies to enhance your browsing experience, analyze site traffic, and provide personalized content. By clicking "Accept", you consent to our use of cookies.{' '}
+                  We use browser storage to keep you signed in and to count visits to this site. We do not use advertising cookies. Choose Decline to turn off visit counting.{' '}
                   <button
                     onClick={() => { onLearnMore(); setShowBanner(false); }}
                     className="text-blue-400 hover:text-blue-300 underline"
@@ -95,7 +97,7 @@ export function CookieConsent({ onLearnMore }) {
                 onClick={acceptCookies}
                 className="px-6 py-2 bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 text-white rounded-lg font-semibold transition shadow-lg"
               >
-                Accept All
+                Accept
               </button>
             </div>
           </div>

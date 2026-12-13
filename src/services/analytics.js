@@ -30,7 +30,7 @@ const getReferrer = () => {
 
 const MODAL_NAMES = {
   serviceRequest: 'Request Services Form',
-  feedback: 'Bug Report / Feedback Form',
+  feedback: 'Report a Website Issue',
   login: 'Login Modal',
   signup: 'Sign Up Modal',
   adminLogin: 'Admin Login',
@@ -38,15 +38,11 @@ const MODAL_NAMES = {
   terms: 'Terms & Conditions',
   privacy: 'Privacy Policy',
   termsOfService: 'Terms of Service',
-  whatsNew: "What's New",
-  editProfile: 'Edit Profile',
 };
 
 const VIEW_NAMES = {
   dashboard: 'Client Portal',
   admin: 'Admin Dashboard',
-  status: 'Status Page',
-  help: 'Help Center',
 };
 
 const PATH_NAMES = {
@@ -57,6 +53,7 @@ const PATH_NAMES = {
   '/#services': 'Our Services',
   '/#machines': 'Our Machines',
   '/#products': 'Products',
+  '/#faq': 'FAQ',
   '/admin-access-secure-portal': 'Admin Login Page',
   '/welcome': 'Client Onboarding',
 };
@@ -69,8 +66,13 @@ export const describeSection = (path, viewMode, modal) => {
 
 const isAdminPath = (path) => !!path && path.includes('/admin');
 
+// Visitors who choose "Decline" on the cookie banner are not counted at all.
+export const analyticsDeclined = () => {
+  try { return localStorage.getItem('cookieConsent') === 'declined'; } catch { return false; }
+};
+
 export const trackPageView = async (path, section, isAdminUser = false) => {
-  if (isAdminUser || isAdminPath(path)) return;
+  if (isAdminUser || isAdminPath(path) || analyticsDeclined()) return;
   try {
     const page = path || window.location.pathname || '/';
     await trackFn({
@@ -92,7 +94,7 @@ let currentSection = 'Home';
 let currentPage = '/';
 
 const pushPresence = async (isAdminUser) => {
-  if (isAdminUser || isAdminPath(currentPage)) return;
+  if (isAdminUser || isAdminPath(currentPage) || analyticsDeclined()) return;
   try {
     await liveFn({ sessionId: getSessionId(), page: currentPage, section: currentSection });
   } catch (e) {
@@ -103,8 +105,8 @@ const pushPresence = async (isAdminUser) => {
 export const updatePresence = (path, section, isAdminUser = false) => {
   currentPage = path;
   currentSection = section;
-  if (isAdminUser) {
-    stopPresence();
+  if (isAdminUser || analyticsDeclined()) {
+    if (heartbeat) stopPresence();
     return;
   }
   pushPresence(false);

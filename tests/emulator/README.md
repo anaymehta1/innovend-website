@@ -13,4 +13,11 @@ node tests/emulator/e2e.cjs     # (Dec 12 access code flow, superseded by e2e-v2
 node tests/emulator/e2e2.cjs    # (Dec 12 flow) resend, cancel, disable access
 node tests/emulator/rules.cjs   # database security rules
 node tests/emulator/e2e-v2.cjs  # one time link + emailed code flow, admin invites
+node tests/emulator/e2e-audit.cjs           # public page, nav highlight, forms, admin 2FA, phone/tablet layout
+node tests/emulator/functions-security.cjs  # callable abuse checks (2FA, lockout, reset code limits)
 ```
+
+Admin sign in needs the emailed code (the tests read it from /tmp/emails.jsonl); a password-only
+session has no admin rights in the rules. Without the full `playwright` package, install
+`playwright-core` anywhere and run with `NODE_PATH=<that>/node_modules PW_CHANNEL=chrome`.
+The Firestore emulator needs Java 11+ on PATH.
