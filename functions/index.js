@@ -1175,6 +1175,21 @@ exports.onFailedAdminLogin = withEmail.firestore
 /**
  * Track page view analytics
  */
+// Rough visitor location from Google's edge headers (city, state, country).
+// Only these names are stored: never the IP address or coordinates.
+function visitorGeo(context) {
+  const h = (context && context.rawRequest && context.rawRequest.headers) || {};
+  const pick = (name, max) => {
+    const v = clean(h[name], max);
+    return v && v !== '?' && v !== '??' && v.toLowerCase() !== 'zz' ? v : '';
+  };
+  const titleCase = (v) => v.replace(/\b\w/g, (c) => c.toUpperCase());
+  const city = titleCase(pick('x-appengine-city', 80));
+  const region = pick('x-appengine-region', 10).toUpperCase();
+  const country = pick('x-appengine-country', 4).toUpperCase();
+  return city || region || country ? { city, region, country } : {};
+}
+
 exports.trackAnalytics = functions.https.onCall(async (data, context) => {
   try {
     const page = clean(data && data.page, 200);
@@ -1189,6 +1204,7 @@ exports.trackAnalytics = functions.https.onCall(async (data, context) => {
     }
 
     await db.collection('analytics').add({
+      ...visitorGeo(context),
       page: page || '/',
       section: section || 'unknown',
       sessionId: sessionId || 'anonymous',

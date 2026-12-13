@@ -32,7 +32,7 @@ export function PrivacyPolicyModal({ onClose }) {
                 <li><strong>Personal Information:</strong> Name, email address, phone number, business name, and business address</li>
                 <li><strong>Account Information:</strong> Username, password (encrypted), and account preferences</li>
                 <li><strong>Service Request Information:</strong> Details about your vending machine needs and preferences</li>
-                <li><strong>Usage Information:</strong> How you interact with our website and services</li>
+                <li><strong>Usage Information:</strong> How you interact with our website and services, and your approximate city and state based on your internet connection. We do not store your IP address.</li>
                 <li><strong>Cookies and Tracking:</strong> We use cookies to enhance your browsing experience and analyze site traffic</li>
               </ul>
             </div>
