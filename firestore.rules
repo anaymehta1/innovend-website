@@ -110,6 +110,15 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // Documents vault: admins manage; a client reads only files shared with their own business.
+    match /clientDocuments/{docId} {
+      allow read: if isAdmin() ||
+        (isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         resource.data.visibleToClient == true &&
+         me().businessId != null && resource.data.businessId == me().businessId);
+      allow create, update, delete: if isAdmin();
+    }
+
     // Onboarding invites hold hashed secrets; only Cloud Functions write them.
     match /onboardingInvites/{inviteId} {
       allow read: if isAdmin();

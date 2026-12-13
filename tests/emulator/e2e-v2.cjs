@@ -168,6 +168,28 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   await cp.waitForSelector('[data-testid=client-portal]', { timeout: 15000 }); await cp.waitForTimeout(1500);
   log('client portal loaded, machines visible:', await cp.locator('text=/^VM\\d+/').count());
   await cp.screenshot({ path: `${shots}/09-client-portal.png`, fullPage: true });
+  // Documents vault: admin uploads a shared PDF, client sees it; a hidden one stays hidden
+  await page.selectOption('select[aria-label=Section]', 'businesses');
+  await page.click('text=Rainbow Laundry');
+  await page.waitForSelector('[data-testid=admin-documents]');
+  const pdf = require('path').join(__dirname, 'test.pdf');
+  if (!fs.existsSync(pdf)) fs.writeFileSync(pdf, '%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+  await page.setInputFiles('[data-testid=doc-file]', pdf);
+  await page.fill('[data-testid=doc-title]', 'Placement Agreement (signed)');
+  await page.click('[data-testid=doc-upload]');
+  await page.waitForSelector('text=Uploaded. The client can see it now.', { timeout: 20000 });
+  await page.setInputFiles('[data-testid=doc-file]', pdf);
+  await page.fill('[data-testid=doc-title]', 'Internal pricing notes');
+  await page.uncheck('text=Client can see and download it in their portal');
+  await page.click('[data-testid=doc-upload]');
+  await page.waitForSelector('text=Uploaded (admins only).', { timeout: 20000 });
+  await page.screenshot({ path: `${shots}/10-admin-documents.png`, fullPage: true });
+  await cp.waitForTimeout(2000);
+  await cp.screenshot({ path: `${shots}/11-client-documents.png`, fullPage: true });
+  log('client sees shared doc:', await cp.locator('text=Placement Agreement (signed)').count(),
+    '| hidden doc visible to client:', await cp.locator('text=Internal pricing notes').count());
+  await page.waitForTimeout(1500);
+  log('document email to client:', emails().some((e) => e.to.includes('sam@rainbow.test') && /New document/.test(e.subject)));
   log('errors:', errors.length ? errors : 'none');
   await browser.close();
 })().catch((e) => { console.error('FAILED', e); process.exit(1); });

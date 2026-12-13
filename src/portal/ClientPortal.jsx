@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { db, auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { ClientDocuments } from './Documents';
 import {
   Modal, Field, Input, Select, Textarea, Button, Card, Empty, ErrorNote, SuccessNote, StatusBadge, Badge,
   fmtDate, timeAgo, toDate, fmtPhone, friendlyError, MACHINE_TYPES, cx,
@@ -166,6 +167,9 @@ export default function ClientPortal({ onExit }) {
             ))}
           </Card>
         </div>
+
+        {/* Documents */}
+        <ClientDocuments businessId={profile?.businessId} />
 
         {/* Contact */}
         <Card className="p-5 grid sm:grid-cols-2 gap-4">

@@ -933,15 +933,23 @@ exports.onClientRequestUpdated = withEmail.firestore
   .onUpdate(async (change) => {
     const before = change.before.data();
     const after = change.after.data();
-    if (before.status === after.status || !isEmail(after.userEmail)) return null;
-    if (!['in-progress', 'resolved'].includes(after.status)) return null;
-    const label = after.status === 'resolved' ? 'resolved' : 'being worked on';
+    if (!isEmail(after.userEmail)) return null;
+    const newReply = (after.adminReply || '').trim() && (after.adminReply || '').trim() !== (before.adminReply || '').trim();
+    const newStatus = before.status !== after.status && ['in-progress', 'resolved', 'closed'].includes(after.status);
+    if (!newReply && !newStatus) return null;
+    const label = { 'in-progress': 'being worked on', resolved: 'resolved', closed: 'closed' }[after.status] || 'updated';
+    const what = after.subject || REQUEST_TYPES[after.type] || 'request';
+    const subject = newReply
+      ? `InnoVend replied to your request: ${what}`
+      : `Update on your InnoVend request: ${label}`;
+    const title = newReply ? 'You have a reply from InnoVend' : `Your request is ${label}`;
     try {
-      await sendEmail(after.userEmail, `Update on your InnoVend request: ${label}`, layout(`Your request is ${label}`, `
+      await sendEmail(after.userEmail, subject, layout(title, `
         <p>Hi ${esc(after.userName || '')},</p>
-        <p>Your request "<b>${esc(after.subject || REQUEST_TYPES[after.type] || 'request')}</b>" is now <b>${esc(label)}</b>.</p>
+        <p>About your request "<b>${esc(what)}</b>"${newStatus || after.status ? ` (now <b>${esc(label)}</b>)` : ''}:</p>
         ${after.adminReply ? `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(after.adminReply)}</p>` : ''}
-        <p>Reply to this email if you need anything else.</p>`, { url: SITE_URL, label: 'Open my portal' }));
+        <p>You can see the full history in your portal. Reply to this email if you need anything else.</p>`,
+      { url: `${SITE_URL}/?login=1`, label: 'View it in my portal' }));
     } catch (e) {
       console.error('Client status email failed', e);
     }
@@ -949,6 +957,26 @@ exports.onClientRequestUpdated = withEmail.firestore
   });
 
 /** New portal account created through the old client code signup. */
+/** Tell the client's portal users when a document is shared with them. */
+exports.onClientDocumentShared = withEmail.firestore
+  .document('clientDocuments/{docId}')
+  .onWrite(async (change) => {
+    const after = change.after.exists ? change.after.data() : null;
+    const before = change.before.exists ? change.before.data() : null;
+    if (!after || !after.visibleToClient || (before && before.visibleToClient)) return null;
+    try {
+      const users = await db.collection('users').where('businessId', '==', after.businessId).get();
+      const to = users.docs.map((d) => d.data()).filter((u) => u.status !== 'disabled' && u.email && u.role !== 'admin').map((u) => u.email);
+      if (!to.length) return null;
+      await sendEmail(to, `New document in your InnoVend portal: ${after.title}`, layout('A new document is ready', `
+        <p>We added <b>${esc(after.title)}</b> to the documents for <b>${esc(after.businessName || 'your business')}</b>.</p>
+        <p>Sign in at innovend.net (tap <b>Log In</b>) to view or download it.</p>`, { url: `${SITE_URL}/?login=1`, label: 'Open my portal' }));
+    } catch (e) {
+      console.error('Document notice failed', e);
+    }
+    return null;
+  });
+
 exports.onNewUserProfile = withEmail.firestore
   .document('users/{uid}')
   .onCreate(async (snap) => {

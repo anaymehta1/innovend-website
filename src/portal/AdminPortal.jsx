@@ -17,6 +17,7 @@ import {
 import { db, storage, functions } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
+import { AdminDocuments } from './Documents';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
   fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
@@ -669,7 +670,7 @@ function BusinessesTab({ businesses, machines, users, setEditing }) {
   );
 }
 
-function BusinessModal({ item, onClose, users, machines, noteFor, saveNote, flash, setEditing, setWizard }) {
+function BusinessModal({ item, onClose, users, machines, noteFor, saveNote, flash, setEditing, setWizard, me }) {
   const isNew = !item;
   const b = item || {};
   const [f, setF] = useState({
@@ -758,6 +759,7 @@ function BusinessModal({ item, onClose, users, machines, noteFor, saveNote, flas
               {bizUsers.map((u) => <button key={u.id} className="block text-sm text-blue-300 hover:underline" onClick={() => setEditing({ type: 'user', item: u })}>{fullName(u)}</button>)}
               <button className="text-sm text-gray-400 hover:text-white mt-2" onClick={() => { onClose(); setWizard({ businessId: b.id }); }}>+ Invite someone</button>
             </div>
+            <div className="sm:col-span-2"><AdminDocuments businessId={b.id} businessName={b.businessName} me={me} flash={flash} /></div>
           </div>
         )}
         <div className="sm:col-span-2"><ErrorNote>{error}</ErrorNote></div>
