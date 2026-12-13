@@ -21,7 +21,7 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 const { defineSecret } = require('firebase-functions/params');
-const { brandedEmail } = require('./emailTemplates');
+const { brandedEmail, emailButton } = require('./emailTemplates');
 
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
@@ -141,7 +141,7 @@ async function sendEmail(to, subject, html, options = {}) {
 /** Branded email (shared InnoVend template from emailTemplates.js). `bodyHtml` must already be escaped. */
 function layout(title, bodyHtml, button, preheader = '') {
   const btn = button
-    ? `<p style="margin:28px 0 8px 0;"><a href="${esc(button.url)}" style="background-color:#2563eb;color:#ffffff;text-decoration:none;padding:14px 26px;border-radius:10px;font-weight:bold;display:inline-block;font-family:Arial,Helvetica,sans-serif;">${esc(button.label)}</a></p>`
+    ? emailButton(button.url, button.label)
     : '';
   return brandedEmail({ preheader: preheader || title, title, bodyHtml: `${bodyHtml}${btn}` });
 }
@@ -389,7 +389,7 @@ exports.createOnboardingInvite = withEmail.https.onCall(async (data, context) =>
   try {
     let html = inviteEmailHtml(invite, link, codeInEmail, accessCode);
     if (invite.personalNote) {
-      html = html.replace('<p><b>Setting up', `<p style="background:#f1f5f9;border-left:4px solid #3b82f6;padding:10px 14px;border-radius:6px;">${esc(invite.personalNote)}</p><p><b>Setting up`);
+      html = html.replace('<p><b>Setting up', `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(invite.personalNote)}</p><p><b>Setting up`);
     }
     await sendEmail(contact.email, `${businessName}: your InnoVend client portal invite`, html);
     emailSent = true;
@@ -701,7 +701,7 @@ exports.onClientRequestUpdated = withEmail.firestore
       await sendEmail(after.userEmail, `Update on your InnoVend request: ${label}`, layout(`Your request is ${label}`, `
         <p>Hi ${esc(after.userName || '')},</p>
         <p>Your request "<b>${esc(after.subject || REQUEST_TYPES[after.type] || 'request')}</b>" is now <b>${esc(label)}</b>.</p>
-        ${after.adminReply ? `<p style="background:#f1f5f9;border-left:4px solid #3b82f6;padding:10px 14px;border-radius:6px;">${esc(after.adminReply)}</p>` : ''}
+        ${after.adminReply ? `<p style="background-color:#eef6fe;border-left:3px solid #1d6fd6;padding:12px 16px;border-radius:8px;">${esc(after.adminReply)}</p>` : ''}
         <p>Reply to this email if you need anything else.</p>`, { url: SITE_URL, label: 'Open my portal' }));
     } catch (e) {
       console.error('Client status email failed', e);

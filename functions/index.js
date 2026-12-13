@@ -1,7 +1,7 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
-const { escapeHtml, brandedEmail, codeBox, buildAdmin2FAEmail } = require('./emailTemplates');
+const { escapeHtml, brandedEmail, codeBox, noticeBox, buildAdmin2FAEmail } = require('./emailTemplates');
 
 admin.initializeApp();
 
@@ -604,15 +604,17 @@ exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
         await sendEmail(
           normalizedEmail,
           'Account Locked - InnoVend',
-          `
-            <h2>Account Locked</h2>
+          brandedEmail({
+            preheader: 'Your InnoVend account was locked after 5 failed sign-in attempts.',
+            title: 'Account Locked',
+            bodyHtml: `
             <p>Your account has been locked due to 5 failed login attempts.</p>
             <p><strong>Lockout Duration:</strong> 48 hours</p>
             <p>To unlock your account immediately, please contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a> with a request for a temporary password.</p>
             <p>We take security seriously and this measure helps protect your account.</p>
-            <br>
-            <p>Best regards,<br>InnoVend Team</p>
-          `
+            <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
+          }),
+          'InnoVend - Account Locked\n\nYour account has been locked due to 5 failed login attempts.\nLockout duration: 48 hours.\n\nTo unlock your account immediately, contact hello@innovend.net with a request for a temporary password.\n\nBest regards,\nInnoVend Team'
         );
       } catch (emailError) {
         console.error('Failed to send lockout email:', emailError);
@@ -846,10 +848,10 @@ exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) =>
         preheader: `Your InnoVend password reset code is ${resetCode}. It expires in 1 hour.`,
         title: 'Password Reset Request',
         bodyHtml: `
-        <p style="margin:0 0 12px 0;">We received a request to reset your password. Your verification code is:</p>
+        <p>We received a request to reset your password. Your verification code is:</p>
         ${codeBox(resetCode)}
-        <p style="margin:0 0 12px 0;"><strong>This code will expire in 1 hour.</strong></p>
-        <p style="margin:0 0 16px 0;">If you didn't request this, please ignore this email or contact us at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a>.</p>
+        <p><strong>This code will expire in 1 hour.</strong></p>
+        <p>If you didn't request this, please ignore this email or contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
         <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
       }),
       `InnoVend LLC - Password Reset Request\n\nWe received a request to reset your password. Your verification code is: ${resetCode}\n\nThis code will expire in 1 hour.\n\nIf you didn't request this, please ignore this email or contact us at hello@innovend.net.\n\nBest regards,\nInnoVend Team`
@@ -939,9 +941,9 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
         preheader: 'Your InnoVend password was just changed.',
         title: 'Password Reset Successful',
         bodyHtml: `
-        <p style="margin:0 0 12px 0;">Your password has been successfully reset.</p>
-        <p style="margin:0 0 16px 0;">If you did not make this change, please contact us immediately at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a>.</p>
-        <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
+        <p>Your password has been successfully reset.</p>
+        <p style="margin:0;">Best regards,<br>InnoVend Team</p>
+        ${noticeBox('<strong>Didn\'t make this change?</strong> Contact us immediately at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.')}`
       }),
       'InnoVend LLC - Password Reset Successful\n\nYour password has been successfully reset.\n\nIf you did not make this change, please contact us immediately at hello@innovend.net.\n\nBest regards,\nInnoVend Team'
     );
@@ -978,17 +980,17 @@ exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, con
         preheader: "We've received your service request. Here's what happens next.",
         title: 'Thank You for Your Interest!',
         bodyHtml: `
-        <p style="margin:0 0 12px 0;">Dear ${escapeHtml(firstName)} ${escapeHtml(lastName)},</p>
-        <p style="margin:0 0 16px 0;">We've received your service request for <strong>${escapeHtml(businessName)}</strong> and are excited to work with you!</p>
-        <h2 style="margin:0 0 8px 0;font-size:17px;color:#0f172a;">What's Next?</h2>
-        <ul style="margin:0 0 16px 0;padding-left:20px;">
+        <p>Dear ${escapeHtml(firstName)} ${escapeHtml(lastName)},</p>
+        <p>We've received your service request for <strong>${escapeHtml(businessName)}</strong> and are excited to work with you!</p>
+        <p style="margin:8px 0 8px 0;font-size:18px;font-weight:700;"><strong>What's Next?</strong></p>
+        <ul>
           <li>Our team will review your request within 1-2 business days</li>
           <li>We'll contact you to discuss machine placement options</li>
           <li>We'll schedule a site visit to assess the best location</li>
         </ul>
-        <p style="margin:0 0 16px 0;">In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net" style="color:#2563eb;">hello@innovend.net</a> or call us.</p>
+        <p>In the meantime, if you have any questions, feel free to reach out to us at <a href="mailto:hello@innovend.net">hello@innovend.net</a> or call us.</p>
         <p style="margin:0;">Best regards,<br>The InnoVend Team</p>
-        <p style="margin:16px 0 0 0;color:#6b7280;font-size:12px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
+        <p class="t-muted" style="margin:16px 0 0 0;color:#64748b;font-size:13px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
       }),
       `InnoVend LLC - Thank You for Your Interest!\n\nDear ${firstName || ''} ${lastName || ''},\n\nWe've received your service request for ${businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 1-2 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`
     );
@@ -1087,16 +1089,18 @@ exports.onFailedAdminLogin = withEmail.firestore
         await sendEmail(
           adminEmail,
           'Security Alert: Multiple Failed Admin Login Attempts - InnoVend',
-          `
-            <h2 style="color: #ef4444">Security Alert</h2>
-            <p>Multiple failed admin login attempts detected:</p>
-            <p><strong>Email:</strong> ${loginData.email || 'unknown'}</p>
-            <p><strong>Reason:</strong> ${loginData.reason || 'unauthorized'}</p>
-            <p><strong>IP Address:</strong> ${loginData.ipAddress || 'unknown'}</p>
-            <p><strong>Failed Attempts (last hour):</strong> ${recentFailures.size}</p>
-            <br>
-            <p>If this wasn't you, please review your security settings immediately.</p>
-          `
+          brandedEmail({
+            preheader: `${recentFailures.size} failed admin sign-in attempts in the last hour.`,
+            title: 'Security alert',
+            bodyHtml: `
+            <p>Multiple failed admin login attempts were detected:</p>
+            <p><strong>Email:</strong> ${escapeHtml(loginData.email || 'unknown')}<br>
+            <strong>Reason:</strong> ${escapeHtml(loginData.reason || 'unauthorized')}<br>
+            <strong>IP address:</strong> ${escapeHtml(loginData.ipAddress || 'unknown')}<br>
+            <strong>Failed attempts (last hour):</strong> ${recentFailures.size}</p>
+            ${noticeBox("<strong>If this wasn't you,</strong> please review your security settings immediately.")}`
+          }),
+          `InnoVend security alert\n\nMultiple failed admin login attempts detected.\nEmail: ${loginData.email || 'unknown'}\nReason: ${loginData.reason || 'unauthorized'}\nIP address: ${loginData.ipAddress || 'unknown'}\nFailed attempts (last hour): ${recentFailures.size}\n\nIf this wasn't you, please review your security settings immediately.`
         );
       }
 
