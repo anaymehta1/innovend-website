@@ -368,7 +368,8 @@ const InnoVendWebsite = () => {
     const lastSeenVersion = localStorage.getItem('lastSeenVersion');
 
     // Show modal if user hasn't seen this version yet
-    if (lastSeenVersion !== currentVersion) {
+    // Never on the invite setup page: it would cover the activation code popup.
+    if (lastSeenVersion !== currentVersion && window.location.pathname !== '/welcome') {
       // Delay slightly so it doesn't pop up immediately on page load
       setTimeout(() => setShowWhatsNew(true), 1500);
     }
@@ -1828,7 +1829,7 @@ const InnoVendWebsite = () => {
 
       {/* New UI Components */}
       <BackToTopButton />
-      <CookieConsent onLearnMore={() => setShowPrivacyPolicy(true)} />
+      {!isWelcomeRoute && <CookieConsent onLearnMore={() => setShowPrivacyPolicy(true)} />}
       <OfflineIndicator />
     </div>
   );

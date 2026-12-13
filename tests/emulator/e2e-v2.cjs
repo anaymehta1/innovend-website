@@ -6,12 +6,13 @@ fs.mkdirSync(shots, { recursive: true });
 const log = (...a) => console.log('•', ...a);
 const emails = () => fs.existsSync('/tmp/emails.jsonl') ? fs.readFileSync('/tmp/emails.jsonl', 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
 const lastCode = (to) => { const m = emails().filter((e) => /activation code/i.test(e.subject) && e.to.includes(to)).pop(); return m && m.subject.match(/(\d{6})/)[1]; };
-const init = () => { localStorage.setItem('cookieConsent', 'accepted'); localStorage.setItem('lastSeenVersion', '1.3.0'); };
+const initAdmin = () => { localStorage.setItem('cookieConsent', 'accepted'); localStorage.setItem('lastSeenVersion', '1.3.0'); };
+const init = () => {}; // first time visitor: no cookie choice, never saw What's New
 (async () => {
   const browser = await chromium.launch();
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await ctx.addInitScript(init);
+  await ctx.addInitScript(initAdmin);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.goto(BASE); await page.waitForTimeout(2500);
