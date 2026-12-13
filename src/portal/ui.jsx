@@ -205,7 +205,7 @@ export const MACHINE_TYPES = [
   { value: 'drink', label: 'Drink' },
   { value: 'coffee', label: 'Coffee Machine' },
   { value: 'healthy', label: 'Healthy Snacks' },
-  { value: 'ice-cream', label: 'Ice Cream' },
+  { value: 'outdoor', label: 'Outdoor' },
 ];
 
 export const MACHINE_STATUSES = ['pending-install', 'active', 'maintenance', 'inactive', 'removed'];

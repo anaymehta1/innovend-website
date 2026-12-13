@@ -9,9 +9,11 @@ import { Turnstile } from '@marsidev/react-turnstile';
 import { BackToTopButton, CookieConsent, LoadingSkeleton, PasswordStrengthIndicator, OfflineIndicator, EmptyState } from './components/UIComponents';
 import { PrivacyPolicyModal } from './pages/PrivacyPolicy';
 import { TermsOfServiceModal } from './pages/TermsOfService';
-import AdminPortal from './portal/AdminPortal';
-import ClientPortal from './portal/ClientPortal';
-import WelcomePage from './portal/WelcomePage';
+// Portals load on demand so the public home page stays fast on phones.
+const AdminPortal = React.lazy(() => import('./portal/AdminPortal'));
+const ClientPortal = React.lazy(() => import('./portal/ClientPortal'));
+const WelcomePage = React.lazy(() => import('./portal/WelcomePage'));
+const PortalLoading = () => <div className="min-h-screen pt-32 text-center text-gray-400">Loading...</div>;
 import { trackPageView, updatePresence, stopPresence, describeSection } from './services/analytics';
 
 const InnoVendWebsite = () => {
@@ -616,12 +618,14 @@ const InnoVendWebsite = () => {
 
       {/* Marketing Content - Only show when viewMode is 'home' */}
       {isWelcomeRoute && (
+        <React.Suspense fallback={<PortalLoading />}>
         <WelcomePage
           inviteParam={inviteParam}
           onShowTerms={() => setShowTermsOfService(true)}
           onShowPrivacy={() => setShowPrivacyPolicy(true)}
           onDone={(mode) => { navigate('/'); setViewMode(mode === 'dashboard' ? 'dashboard' : 'home'); window.scrollTo(0, 0); }}
         />
+        </React.Suspense>
       )}
 
       {!isWelcomeRoute && viewMode === 'home' && (
@@ -630,13 +634,13 @@ const InnoVendWebsite = () => {
       <section id="home" className="pt-32 pb-20 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto text-center">
           <div className="inline-block mb-4 px-4 py-2 bg-blue-500/20 rounded-full border border-blue-400/30">
-            <span className="text-blue-300 text-sm font-medium">Serving Montgomery County, Maryland</span>
+            <span className="text-blue-300 text-sm font-medium">Serving Rockville, Gaithersburg, Bethesda, and all of Montgomery County</span>
           </div>
           <h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold mb-6 bg-gradient-to-r from-blue-400 via-cyan-300 to-blue-400 bg-clip-text text-transparent">
-            Innovating Convenience<br />One Vend at a Time
+            Free Vending Machines<br />for Your Business
           </h1>
           <p className="text-xl sm:text-2xl text-gray-300 mb-8 max-w-3xl mx-auto">
-            Providing Convenient Vending Solutions for Local Businesses —<br />At No Cost To You
+            We place, stock, and take care of modern snack and drink machines at zero cost to you.<br />Love it, or we pick it up.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <button 
@@ -665,7 +669,7 @@ const InnoVendWebsite = () => {
                 InnoVend LLC is a premier vending machine service provider dedicated to enhancing your business environment with convenient, modern vending solutions. We specialize in placing and maintaining state-of-the-art vending machines at businesses throughout Montgomery County, Maryland.
               </p>
               <p className="text-lg text-gray-300 mb-6">
-                Our mission is simple: to provide your customers, employees, or clients with easy access to quality snacks and beverages while improving the overall experience at your facility — ⭐ all at zero cost to you.
+                Our mission is simple: to provide your customers, employees, or clients with easy access to quality snacks and beverages while improving the overall experience at your facility, all at zero cost to you.
               </p>
               <p className="text-lg text-gray-300">
                 With cutting-edge technology, including touchscreen interfaces and UV sanitization, we bring innovation and convenience to every location we serve. We handle everything from installation to restocking, so you can focus on running your business.
@@ -702,7 +706,7 @@ const InnoVendWebsite = () => {
         <div className="max-w-7xl mx-auto">
           <h2 className="text-4xl font-bold text-center mb-4">Why Choose InnoVend?</h2>
           <p className="text-center text-gray-300 mb-12 max-w-2xl mx-auto">
-            We provide complete vending solutions that enhance your business and delight your customers — all at no cost to you.
+            We provide complete vending solutions that enhance your business and delight your customers, all at no cost to you.
           </p>
           <div className="grid md:grid-cols-3 gap-8">
             <div className="bg-slate-800/50 p-8 rounded-xl border border-blue-400/20 hover:border-blue-400/40 transition">
@@ -711,7 +715,7 @@ const InnoVendWebsite = () => {
               </div>
               <h3 className="text-2xl font-bold mb-4">Completely Free</h3>
               <p className="text-gray-300">
-                No upfront costs, no monthly fees, no hidden charges. We cover everything — you only provide power and WiFi.
+                No upfront costs, no monthly fees, no hidden charges. We cover everything. You only provide power and WiFi.
               </p>
             </div>
             <div className="bg-slate-800/50 p-8 rounded-xl border border-blue-400/20 hover:border-blue-400/40 transition">
@@ -833,17 +837,17 @@ const InnoVendWebsite = () => {
             </div>
             <div className="bg-slate-900/50 p-6 rounded-xl border border-blue-400/20">
               <div className="bg-gradient-to-br from-blue-500/20 to-cyan-500/20 h-48 rounded-lg mb-4 flex items-center justify-center">
-                <span className="text-6xl">🍦</span>
+                <span className="text-6xl">🌤️</span>
               </div>
-              <h3 className="text-xl font-bold mb-2">Ice Cream Machines</h3>
+              <h3 className="text-xl font-bold mb-2">Outdoor Machines</h3>
               <p className="text-gray-300 text-sm mb-4">
-                Specialized ice cream vending with 36 selections. Features anti-fog heated glass and 7" touchscreen for easy selection.
+                Weather-ready machines for pools, sports fields, and outdoor common areas.
               </p>
               <ul className="text-sm text-gray-400 space-y-1">
-                <li>• 7" Touchscreen</li>
-                <li>• 36 Ice Cream Selections</li>
-                <li>• Anti-Fog Heated Glass</li>
-                <li>• Temperature Controlled</li>
+                <li>• Weather-Ready Cabinet</li>
+                <li>• Cashless and Card Payments</li>
+                <li>• Snacks, Drinks or Combo</li>
+                <li>• Built for Pools and Fields</li>
               </ul>
             </div>
             <div className="bg-slate-900/50 p-6 rounded-xl border border-blue-400/20">
@@ -1019,12 +1023,12 @@ const InnoVendWebsite = () => {
 
       {/* User Dashboard - Show when viewMode is 'dashboard' */}
       {!isWelcomeRoute && viewMode === 'dashboard' && userProfile && (
-        <ClientPortal onExit={() => setViewMode('home')} />
+        <React.Suspense fallback={<PortalLoading />}><ClientPortal onExit={() => setViewMode('home')} /></React.Suspense>
       )}
 
       {/* Admin Dashboard - Show when viewMode is 'admin' and user is admin */}
       {!isWelcomeRoute && viewMode === 'admin' && isAdmin && (
-        <AdminPortal onExit={() => setViewMode('home')} />
+        <React.Suspense fallback={<PortalLoading />}><AdminPortal onExit={() => setViewMode('home')} /></React.Suspense>
       )}
 
       {/* Status Page - Show when viewMode is 'status' */}
