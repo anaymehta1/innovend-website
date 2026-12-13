@@ -916,7 +916,7 @@ exports.onNewClientRequest = withEmail.firestore
       if (isEmail(r.userEmail)) {
         await sendEmail(r.userEmail, `We got your request: ${typeLabel}`, layout('Request received', `
           <p>Hi ${esc(r.userName || '')},</p>
-          <p>Thanks, we received your <b>${esc(typeLabel.toLowerCase())}</b>${machineText ? ` for machine <b>${esc(machineText)}</b>` : ''}. We usually respond within 1 business day${r.urgency === 'urgent' ? ', and urgent issues the same day' : ''}.</p>
+          <p>Thanks, we received your <b>${esc(typeLabel.toLowerCase())}</b>${machineText ? ` for machine <b>${esc(machineText)}</b>` : ''}. We usually respond within 3 business days${r.urgency === 'urgent' ? ', and urgent issues are handled first' : ''}.</p>
           ${rows([['Subject', r.subject], ['Details', r.message]])}
           <p>You can track it in your client portal.</p>`, { url: SITE_URL, label: 'Open my portal' }));
       }

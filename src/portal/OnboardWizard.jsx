@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from 'react';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../services/firebase';
+import { busy } from '../components/BusyOverlay';
 import { CheckCircle2, Copy, MessageSquare, Mail, ShieldCheck, ChevronLeft, ChevronRight, Link as LinkIcon, AlertTriangle, Building2, Users, Shield } from 'lucide-react';
 import {
   Modal, Field, Input, Select, Textarea, Button, ErrorNote, SuccessNote, copyText, friendlyError, fmtPhone,
@@ -158,6 +159,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
   const submit = async () => {
     setSaving(true);
     setError('');
+    busy.show(isAdmin ? 'Creating the admin invite...' : 'Creating the invite and sending emails...');
     try {
       const create = httpsCallable(functions, 'createOnboardingInvite');
       const payload = {
@@ -189,6 +191,7 @@ export default function OnboardWizard({ businesses = [], prefill = {}, onClose, 
     } catch (e) {
       setError(friendlyError(e));
     } finally {
+      busy.hide();
       setSaving(false);
     }
   };

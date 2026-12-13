@@ -8,6 +8,7 @@ import { httpsCallable } from 'firebase/functions';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { ShieldCheck, KeyRound, CheckCircle2, AlertTriangle, Loader2, Eye, EyeOff, Mail } from 'lucide-react';
 import { auth, functions } from '../services/firebase';
+import { busy as overlay } from '../components/BusyOverlay';
 import { Field, Input, Button, ErrorNote, Card, friendlyError, fmtPhone, cx, isStrongPassword, PasswordChecklist } from './ui';
 
 const call = (name) => httpsCallable(functions, name);
@@ -71,21 +72,23 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
 
   const start = async () => {
     setBusy(true); setError('');
+    overlay.show('Starting your secure setup and emailing your code...');
     try {
       const r = await call('startOnboardingSession')({ invite: inviteParam });
       setSession(r.data);
       setStage('code');
-    } catch (err) { failHard(err); } finally { setBusy(false); }
+    } catch (err) { failHard(err); } finally { overlay.hide(); setBusy(false); }
   };
 
   const verify = async (e) => {
     e?.preventDefault();
     setBusy(true); setError(''); setNote('');
+    overlay.show('Checking your code...');
     try {
       const r = await call('verifyOnboardingCode')({ invite: inviteParam, sessionToken: session.sessionToken, accessCode: code });
       setDetails({ kind: r.data.kind, firstName: r.data.firstName, lastName: r.data.lastName, phone: r.data.phone || '', title: r.data.title || '', email: r.data.email, businessName: r.data.businessName });
       setStage('details');
-    } catch (err) { failHard(err); } finally { setBusy(false); }
+    } catch (err) { failHard(err); } finally { overlay.hide(); setBusy(false); }
   };
 
   const newCode = async () => {
@@ -105,15 +108,17 @@ export default function WelcomePage({ inviteParam, onDone, onShowTerms, onShowPr
     if (pw !== pw2) { setError('The passwords do not match.'); return; }
     if (!terms) { setError('Please accept the terms to continue.'); return; }
     setBusy(true);
+    overlay.show(isAdmin ? 'Creating your admin account...' : 'Creating your account...', 1, 2);
     try {
       await call('completeOnboarding')({
         invite: inviteParam, sessionToken: session.sessionToken, password: pw, acceptTerms: true, emailUpdates,
         firstName: details.firstName, lastName: details.lastName, phone: details.phone, title: details.title,
       });
       // Clients go straight into their portal. Admins must sign in through the admin portal with 2FA.
+      overlay.show(isAdmin ? 'All set. Finishing up...' : 'Signing you in...', 2, 2);
       if (details.kind !== 'admin') await signInWithEmailAndPassword(auth, details.email, pw);
       setStage('done');
-    } catch (err) { failHard(err); } finally { setBusy(false); }
+    } catch (err) { failHard(err); } finally { overlay.hide(); setBusy(false); }
   };
 
   const shell = (children) => (

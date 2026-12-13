@@ -16,6 +16,10 @@ const WelcomePage = React.lazy(() => import('./portal/WelcomePage'));
 const PortalLoading = () => <div className="min-h-screen pt-32 text-center text-gray-400">Loading...</div>;
 import { trackPageView, updatePresence, stopPresence, describeSection } from './services/analytics';
 import { isStrongPassword, PasswordChecklist, PASSWORD_RULE_TEXT } from './portal/ui';
+import { BusyOverlay, busy } from './components/BusyOverlay';
+
+// Remembered outside the modal so the email stays filled in if the modal re-renders.
+const loginDraft = { email: '' };
 
 const InnoVendWebsite = () => {
   // Turnstile Site Key
@@ -245,12 +249,6 @@ const InnoVendWebsite = () => {
   const canSubmit = formData.finalTermsAgreed && formTurnstileToken;
 
   const handleSubmit = async () => {
-    // Debug validation
-    console.log('Form submit attempted');
-    console.log('finalTermsAgreed:', formData.finalTermsAgreed);
-    console.log('turnstileToken:', formTurnstileToken ? 'present' : 'missing');
-    console.log('canSubmit:', canSubmit);
-
     if (!formData.finalTermsAgreed) {
       alert('Please agree to the terms and conditions before submitting.');
       return;
@@ -261,33 +259,24 @@ const InnoVendWebsite = () => {
       return;
     }
 
+    busy.show('Sending your request...', 1, 2);
     try {
-      console.log('Saving to Firestore...');
-      // Save to Firestore
       const docRef = await addDoc(collection(db, 'serviceRequests'), {
         ...formData,
         turnstileToken: formTurnstileToken,
         submittedAt: serverTimestamp(),
         status: 'pending'
       });
-      console.log('Saved to Firestore:', docRef.id);
+      void docRef;
+      busy.show('Request saved. Sending your confirmation...', 2, 2);
 
-      // Send confirmation email (optional - don't block if fails)
-      try {
-        console.log('Sending confirmation email...');
-        const functions = getFunctions();
-        const sendConfirmation = httpsCallable(functions, 'sendServiceRequestConfirmation');
-        await sendConfirmation({
-          email: formData.email,
-          firstName: formData.firstName,
-          lastName: formData.lastName,
-          businessName: formData.businessName
-        });
-        console.log('Confirmation email sent');
-      } catch (emailError) {
-        console.error('Failed to send confirmation email:', emailError);
-        // Don't block submission if email fails
-      }
+      // Confirmation email runs in the background so the visitor is not kept waiting.
+      httpsCallable(getFunctions(), 'sendServiceRequestConfirmation')({
+        email: formData.email,
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        businessName: formData.businessName
+      }).catch((emailError) => console.error('Failed to send confirmation email:', emailError));
 
       // Reset form
       setShowForm(false);
@@ -320,7 +309,7 @@ const InnoVendWebsite = () => {
       });
 
       // Show success modal
-      setSuccessMessage('Your service request has been submitted successfully! We\'ll contact you within 1-2 business days. Check your email for confirmation.');
+      setSuccessMessage('Your service request has been submitted successfully! We\'ll contact you within 3 business days. Check your email for confirmation.');
       setShowSuccessModal(true);
     } catch (error) {
       console.error('Error submitting form:', error);
@@ -344,6 +333,8 @@ const InnoVendWebsite = () => {
       }
 
       alert(errorMessage);
+    } finally {
+      busy.hide();
     }
   };
 
@@ -1798,6 +1789,7 @@ const InnoVendWebsite = () => {
 
       {/* What's New Modal */}
       {showWhatsNew && <WhatsNewModal />}
+      <BusyOverlay />
 
       {/* Feedback Modal */}
       {showFeedbackForm && <FeedbackModal />}
@@ -1827,7 +1819,7 @@ const InnoVendWebsite = () => {
   // Login Modal Component
   function LoginModal() {
     const { signIn } = useAuth();
-    const [loginData, setLoginData] = useState({ email: '', password: '' });
+    const [loginData, setLoginData] = useState({ email: loginDraft.email, password: '' });
     const [error, setError] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [lockoutInfo, setLockoutInfo] = useState(null);
@@ -1860,37 +1852,39 @@ const InnoVendWebsite = () => {
     const handleLogin = async () => {
       setError('');
       setIsLoading(true);
-
-      // Check lockout first
-      await checkLockout(loginData.email);
-
-      if (lockoutInfo?.isLocked) {
-        setIsLoading(false);
-        return;
-      }
+      loginDraft.email = loginData.email;
+      busy.show('Checking your account...', 1, 3);
 
       try {
-        const userCredential = await signIn(loginData.email, loginData.password);
-
-        // Check if user is admin - they must use secure portal
-        const userDoc = await getDoc(doc(db, 'users', userCredential.user.uid));
-        if (userDoc.exists() && userDoc.data().role === 'admin') {
-          // Sign them out immediately
+        // The lockout check and the sign in run side by side to save a round trip.
+        const lockoutPromise = httpsCallable(getFunctions(), 'checkAccountLockout')({ email: loginData.email })
+          .then((r) => r.data).catch(() => null);
+        busy.show('Signing you in...', 2, 3);
+        const [userCredential, lockout] = await Promise.all([
+          signIn(loginData.email, loginData.password),
+          lockoutPromise,
+        ]);
+        if (lockout?.isLocked) {
           await signOut();
-          setError('Admin accounts must log in through the secure portal. Please use the admin access link.');
-          setIsLoading(false);
+          setLockoutInfo(lockout);
+          setError(`Account locked due to too many failed attempts. Locked for ${lockout.hoursRemaining} more hours. Email hello@innovend.net for immediate unlock.`);
           return;
         }
 
-        // Reset failed login attempts on successful login
-        try {
-          const functions = getFunctions();
-          const resetAttempts = httpsCallable(functions, 'resetFailedLoginAttempts');
-          await resetAttempts({ email: loginData.email });
-        } catch (resetErr) {
-          console.error('Failed to reset attempts:', resetErr);
+        busy.show('Opening your portal...', 3, 3);
+        // Check if user is admin - they must use secure portal
+        const userDoc = await getDoc(doc(db, 'users', userCredential.user.uid));
+        if (userDoc.exists() && userDoc.data().role === 'admin') {
+          await signOut();
+          setError('Admin accounts must log in through the secure portal. Please use the admin access link.');
+          return;
         }
 
+        // Reset failed login attempts in the background (no need to wait for it).
+        httpsCallable(getFunctions(), 'resetFailedLoginAttempts')({ email: loginData.email })
+          .catch((resetErr) => console.error('Failed to reset attempts:', resetErr));
+
+        loginDraft.email = '';
         setShowLoginModal(false);
         setViewMode('dashboard');
         window.scrollTo(0, 0);
@@ -1925,22 +1919,13 @@ const InnoVendWebsite = () => {
           setError('Login failed. Please try again.');
         }
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
 
     return (
       <>
-        {isLoading && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[60] flex items-center justify-center">
-            <div className="bg-slate-800 rounded-2xl p-8 border border-blue-400/30 shadow-2xl text-center">
-              <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-blue-500 mx-auto mb-4"></div>
-              <p className="text-lg font-semibold text-white">Logging you in...</p>
-              <p className="text-sm text-gray-400 mt-2">Please wait a moment</p>
-            </div>
-          </div>
-        )}
-
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 rounded-2xl max-w-md w-full border border-blue-400/30 shadow-2xl">
             <div className="p-6 border-b border-gray-700 flex justify-between items-center">
@@ -1984,6 +1969,7 @@ const InnoVendWebsite = () => {
                 type="email"
                 value={loginData.email}
                 onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
+                onBlur={() => checkLockout(loginData.email)}
                 onKeyPress={(e) => e.key === 'Enter' && canSubmit && handleLogin()}
                 className="w-full px-4 py-2 bg-slate-800 border border-gray-700 rounded-lg focus:outline-none focus:border-blue-500"
                 placeholder="your.email@example.com"
@@ -2148,6 +2134,7 @@ const InnoVendWebsite = () => {
 
       setError('');
       setIsLoading(true);
+      busy.show('Creating your account...');
 
       try {
         // Call Cloud Function for server-side validation
@@ -2192,6 +2179,7 @@ const InnoVendWebsite = () => {
           setError(err.message || 'Signup failed. Please try again or contact support.');
         }
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
@@ -2457,6 +2445,7 @@ const InnoVendWebsite = () => {
     const handleSendCode = async () => {
       setError('');
       setIsLoading(true);
+      busy.show('Checking your login and sending your code...');
 
       try {
         // First, verify credentials by attempting to sign in
@@ -2515,6 +2504,7 @@ const InnoVendWebsite = () => {
           setError('Admin login failed. Please try again.');
         }
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
@@ -2522,6 +2512,7 @@ const InnoVendWebsite = () => {
     const handleVerify2FA = async () => {
       setError('');
       setIsLoading(true);
+      busy.show('Verifying your code...');
 
       try {
         const functions = getFunctions();
@@ -2564,6 +2555,7 @@ const InnoVendWebsite = () => {
           setError('Verification failed. Please try again.');
         }
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
@@ -2730,6 +2722,7 @@ const InnoVendWebsite = () => {
       setError('');
       setSuccess('');
       setIsLoading(true);
+      busy.show('Sending your reset code...');
 
       try {
         const functions = getFunctions();
@@ -2745,6 +2738,7 @@ const InnoVendWebsite = () => {
       } catch (err) {
         setError('Failed to send reset email. Please try again.');
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
@@ -2753,6 +2747,7 @@ const InnoVendWebsite = () => {
       setError('');
       setSuccess('');
       setIsLoading(true);
+      busy.show('Saving your new password...');
 
       try {
         const functions = getFunctions();
@@ -2779,6 +2774,7 @@ const InnoVendWebsite = () => {
           setError('Failed to reset password. Please try again.');
         }
       } finally {
+        busy.hide();
         setIsLoading(false);
       }
     };
@@ -3263,7 +3259,7 @@ const InnoVendWebsite = () => {
           },
           {
             q: 'What if the machine breaks down?',
-            a: 'Contact us immediately via your dashboard, email, or phone. We prioritize machine issues and typically respond within 24 hours. For urgent issues, we offer same-day service when possible.'
+            a: 'Contact us immediately via your dashboard, email, or phone. We usually respond within 3 business days, and urgent machine problems are handled first.'
           }
         ]
       },
@@ -3321,7 +3317,7 @@ const InnoVendWebsite = () => {
           },
           {
             q: 'What is your typical response time?',
-            a: 'For urgent issues (machine down, money jams), we respond within 24 hours. For routine requests (product changes, restocking), we respond within 2-3 business days.'
+            a: 'We usually respond within 3 business days. Urgent issues (machine down, money jams) are handled first.'
           },
           {
             q: 'Can I request specific products be added?',
@@ -3477,6 +3473,7 @@ const InnoVendWebsite = () => {
       }
 
       setIsSubmitting(true);
+      busy.show('Sending your feedback...');
       setSubmitStatus('');
 
       try {
@@ -3519,6 +3516,7 @@ const InnoVendWebsite = () => {
 
         setSubmitStatus('error:' + errorMsg);
       } finally {
+        busy.hide();
         setIsSubmitting(false);
       }
     };

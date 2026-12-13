@@ -56,6 +56,7 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   log('preview twice ok (link not burned by just loading)');
   await p.screenshot({ path: `${shots}/05-intro.png` });
   await p.click('[data-testid=start-setup]');
+  log('busy overlay shown:', await p.waitForSelector('[data-testid=busy-overlay]', { timeout: 3000 }).then(() => true).catch(() => false));
   await p.waitForSelector('[data-testid=code-popup]', { timeout: 15000 });
   await p.screenshot({ path: `${shots}/06-code-popup.png` });
   log('popup with stay warning:', await p.locator('[data-testid=stay-warning]').count());

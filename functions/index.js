@@ -994,7 +994,7 @@ exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, con
         <p>We've received your service request for <strong>${escapeHtml(businessName)}</strong> and are excited to work with you!</p>
         <p style="margin:8px 0 8px 0;font-size:18px;font-weight:700;"><strong>What's Next?</strong></p>
         <ul>
-          <li>Our team will review your request within 1-2 business days</li>
+          <li>Our team will review your request within 3 business days</li>
           <li>We'll contact you to discuss machine placement options</li>
           <li>We'll schedule a site visit to assess the best location</li>
         </ul>
@@ -1002,7 +1002,7 @@ exports.sendServiceRequestConfirmation = withEmail.https.onCall(async (data, con
         <p style="margin:0;">Best regards,<br>The InnoVend Team</p>
         <p class="t-muted" style="margin:16px 0 0 0;color:#64748b;font-size:13px;">Serving North Potomac, Rockville, Gaithersburg &amp; Surrounding Areas</p>`
       }),
-      `InnoVend LLC - Thank You for Your Interest!\n\nDear ${firstName || ''} ${lastName || ''},\n\nWe've received your service request for ${businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 1-2 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`
+      `InnoVend LLC - Thank You for Your Interest!\n\nDear ${firstName || ''} ${lastName || ''},\n\nWe've received your service request for ${businessName || 'your business'} and are excited to work with you!\n\nWhat's Next?\n- Our team will review your request within 3 business days\n- We'll contact you to discuss machine placement options\n- We'll schedule a site visit to assess the best location\n\nQuestions? Reach us at hello@innovend.net.\n\nBest regards,\nThe InnoVend Team`
     );
 
     return { success: true };

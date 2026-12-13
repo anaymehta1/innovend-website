@@ -171,7 +171,7 @@ export default function ClientPortal({ onExit }) {
         <Card className="p-5 grid sm:grid-cols-2 gap-4">
           <div>
             <h3 className="font-bold mb-1">Talk to InnoVend</h3>
-            <p className="text-sm text-gray-400">We usually reply within one business day, and the same day for urgent problems.</p>
+            <p className="text-sm text-gray-400">We usually reply within 3 business days. Urgent problems are handled first.</p>
           </div>
           <div className="flex flex-col gap-2">
             <a href={`mailto:${CONTACT_EMAIL}`} className="inline-flex items-center gap-2 text-blue-300"><Mail className="w-4 h-4" /> {CONTACT_EMAIL}</a>
