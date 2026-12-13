@@ -194,8 +194,8 @@ export function LoginModal({ onClose, onForgot, onSignup, onDone }) {
         {locked?.isLocked && (
           <Alert><div className="flex gap-2"><AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0" /><div><p className="font-semibold">Account locked</p><p className="mt-1">{error}</p></div></div></Alert>
         )}
-        {!locked && attemptCount > 0 && attemptCount < 5 && !error && (
-          <Alert tone="warn">Failed attempts: {attemptCount} of 5.</Alert>
+        {!locked && attemptCount > 0 && attemptCount < 3 && !error && (
+          <Alert tone="warn">Failed attempts: {attemptCount} of 3.</Alert>
         )}
         {error && !locked && <Alert>{error}</Alert>}
 

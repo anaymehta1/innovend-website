@@ -95,6 +95,7 @@ function normEmail(value) {
 }
 
 const MAX_CODE_TRIES = 3;
+const MAX_LOGIN_FAILS = 3; // wrong passwords before a client account locks for 48 hours
 
 /**
  * Admin rights need the admin role AND a finished email 2FA for this sign in session.
@@ -630,11 +631,11 @@ exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
       if (lockoutDoc.exists) {
         const prev = lockoutDoc.data();
         if (prev.lockoutUntil && prev.lockoutUntil.toDate() > new Date()) {
-          return { isLocked: true, attemptCount: prev.attemptCount || 5, remainingAttempts: 0, lockoutUntil: prev.lockoutUntil.toDate().toISOString(), newlyLocked: false };
+          return { isLocked: true, attemptCount: prev.attemptCount || MAX_LOGIN_FAILS, remainingAttempts: 0, lockoutUntil: prev.lockoutUntil.toDate().toISOString(), newlyLocked: false };
         }
         attemptCount = (prev.lockoutUntil ? 0 : (prev.attemptCount || 0)) + 1;
       }
-      const lockoutUntil = attemptCount >= 5 ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null;
+      const lockoutUntil = attemptCount >= MAX_LOGIN_FAILS ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null;
       tx.set(lockoutRef, {
         email,
         attemptCount,
@@ -642,31 +643,31 @@ exports.recordFailedLogin = withEmail.https.onCall(async (data, context) => {
         lockoutUntil: lockoutUntil ? Timestamp.fromDate(lockoutUntil) : null
       });
       return {
-        isLocked: attemptCount >= 5,
+        isLocked: attemptCount >= MAX_LOGIN_FAILS,
         attemptCount,
-        remainingAttempts: Math.max(0, 5 - attemptCount),
+        remainingAttempts: Math.max(0, MAX_LOGIN_FAILS - attemptCount),
         lockoutUntil: lockoutUntil ? lockoutUntil.toISOString() : null,
-        newlyLocked: attemptCount === 5,
+        newlyLocked: attemptCount === MAX_LOGIN_FAILS,
       };
     });
 
-    // Lock account after 5 failed attempts for 48 hours (one email, when it locks).
+    // Lock account after 3 failed attempts for 48 hours (one email, when it locks).
     if (result.newlyLocked) {
       try {
         await sendEmail(
           email,
           'Account Locked - InnoVend',
           brandedEmail({
-            preheader: 'Your InnoVend account was locked after 5 failed sign-in attempts.',
+            preheader: 'Your InnoVend account was locked after 3 failed sign-in attempts.',
             title: 'Account Locked',
             bodyHtml: `
-            <p>Your account has been locked due to 5 failed login attempts.</p>
+            <p>Your account has been locked due to 3 failed login attempts.</p>
             <p><strong>Lockout Duration:</strong> 48 hours</p>
             <p>To unlock your account sooner, use <strong>Forgot Password</strong> on the Log In screen at innovend.net, or contact us at <a href="mailto:hello@innovend.net">hello@innovend.net</a>.</p>
             <p>We take security seriously and this measure helps protect your account.</p>
             <p style="margin:0;">Best regards,<br>InnoVend Team</p>`
           }),
-          'InnoVend - Account Locked\n\nYour account has been locked due to 5 failed login attempts.\nLockout duration: 48 hours.\n\nTo unlock it sooner, use Forgot Password on the Log In screen at innovend.net, or contact hello@innovend.net.\n\nBest regards,\nInnoVend Team'
+          'InnoVend - Account Locked\n\nYour account has been locked due to 3 failed login attempts.\nLockout duration: 48 hours.\n\nTo unlock it sooner, use Forgot Password on the Log In screen at innovend.net, or contact hello@innovend.net.\n\nBest regards,\nInnoVend Team'
         );
       } catch (emailError) {
         console.error('Failed to send lockout email:', emailError);
@@ -938,7 +939,7 @@ exports.resetPasswordWithCode = withEmail.https.onCall(async (data, context) => 
     if (normalizedEmail.includes('/')) throw new functions.https.HttpsError('invalid-argument', 'Invalid reset code');
     const resetRef = db.collection('passwordResets').doc(normalizedEmail);
 
-    // Check and burn the code atomically: 5 wrong tries kill it, so the 6 digit
+    // Check and burn the code atomically: 3 wrong tries kill it, so the 6 digit
     // code cannot be brute forced within its 1 hour window.
     const outcome = await db.runTransaction(async (tx) => {
       const snap = await tx.get(resetRef);

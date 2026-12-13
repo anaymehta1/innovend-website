@@ -18,6 +18,9 @@ const check = (n, ok, x = '') => { out.push(ok); console.log(ok ? 'PASS' : 'FAIL
   let last;
   for (let i = 0; i < 4; i++) last = await call('resetPasswordWithCode', { email: 'admin@innovend.test', resetCode: String(100000 + i), newPassword: 'NewPass!2345678' });
   check('reset code locks after 3 wrong tries', last.status !== 200 && /request a new|no active|expired/i.test(last.body.error?.message || ''), last.body.error?.message);
+  let lock;
+  for (let i = 0; i < 3; i++) lock = await call('recordFailedLogin', { email: 'locktest@test.test', turnstileToken: 'ok' });
+  check('client account locks on the 3rd wrong password', lock.body.result?.isLocked === true, JSON.stringify(lock.body.result));
   const t = await signIn('admin@innovend.test', 'AdminPass123');
   r = await call('createClientCode', { firstName: 'X', lastName: 'Y', email: 'x@y.co' }, t.idToken);
   check('admin password-only session cannot create client codes', r.status !== 200, r.body.error?.message);
