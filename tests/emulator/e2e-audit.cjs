@@ -149,6 +149,11 @@ async function adminLogin(page) {
     await ap.screenshot({ path: `${shots}/06-admin-feedback.png` });
   }
   // Back to website, then return
+  await ap.click('nav a[aria-label="InnoVend home"]');
+  await ap.waitForSelector('[data-testid=hero]');
+  check('InnoVend logo goes back to the home page from the portal', true);
+  await ap.click('nav button:has-text("Admin Portal")');
+  await ap.waitForSelector('[data-testid=admin-portal]');
   await ap.click('nav button:has-text("Back to Website")');
   await ap.waitForSelector('[data-testid=hero]');
   check('Back to Website shows the public page', true);

@@ -94,7 +94,7 @@ function normEmail(value) {
   return clean(value, 254).toLowerCase();
 }
 
-const MAX_CODE_TRIES = 5;
+const MAX_CODE_TRIES = 3;
 
 /**
  * Admin rights need the admin role AND a finished email 2FA for this sign in session.
@@ -718,7 +718,7 @@ exports.resetFailedLoginAttempts = functions.https.onCall(async (data, context) 
  * Admin sign in, step 2: email a 6 digit code.
  * The caller must already be signed in with the admin's password (Firebase checked it), so
  * this cannot be used to probe which emails are admins. The code is bound to this sign in
- * session (auth_time), stored only as a hash, expires in 10 minutes and allows 5 tries.
+ * session (auth_time), stored only as a hash, expires in 10 minutes and allows 3 tries.
  */
 exports.sendAdmin2FACode = withEmail.https.onCall(async (data, context) => {
   try {
@@ -839,7 +839,7 @@ exports.verifyAdmin2FACode = functions.https.onCall(async (data, context) => {
 
 /**
  * Cloud Function to send password reset email
- * The code is stored only as a hash, expires in 1 hour, allows 5 tries and can be
+ * The code is stored only as a hash, expires in 1 hour, allows 3 tries and can be
  * re-sent at most once a minute. The answer never says whether the email has an account.
  */
 exports.sendPasswordResetEmail = withEmail.https.onCall(async (data, context) => {

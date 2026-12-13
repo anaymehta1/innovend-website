@@ -16,8 +16,8 @@ const check = (n, ok, x = '') => { out.push(ok); console.log(ok ? 'PASS' : 'FAIL
   check('confirmation callable no longer sends mail', r.status === 200);
   await call('sendPasswordResetEmail', { email: 'admin@innovend.test', turnstileToken: 'x' });
   let last;
-  for (let i = 0; i < 6; i++) last = await call('resetPasswordWithCode', { email: 'admin@innovend.test', resetCode: String(100000 + i), newPassword: 'NewPass!2345678' });
-  check('reset code locks after 5 wrong tries', last.status !== 200 && /request a new|no active|expired/i.test(last.body.error?.message || ''), last.body.error?.message);
+  for (let i = 0; i < 4; i++) last = await call('resetPasswordWithCode', { email: 'admin@innovend.test', resetCode: String(100000 + i), newPassword: 'NewPass!2345678' });
+  check('reset code locks after 3 wrong tries', last.status !== 200 && /request a new|no active|expired/i.test(last.body.error?.message || ''), last.body.error?.message);
   const t = await signIn('admin@innovend.test', 'AdminPass123');
   r = await call('createClientCode', { firstName: 'X', lastName: 'Y', email: 'x@y.co' }, t.idToken);
   check('admin password-only session cannot create client codes', r.status !== 200, r.body.error?.message);
