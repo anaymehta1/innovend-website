@@ -97,7 +97,7 @@ service cloud.firestore {
                       'email', 'firstName', 'lastName', 'businessName', 'address', 'city', 'state', 'zip', 'phone',
                       'contactMethod', 'contactMethodOther', 'locationType', 'locationTypeOther', 'hasVending',
                       'dailyPeopleCount', 'hearAbout', 'referral', 'additionalInfo', 'termsAgreed', 'finalTermsAgreed',
-                      'turnstileToken', 'submittedAt', 'status']) &&
+                      'turnstileToken', 'submittedAt', 'status', 'outreachToken']) &&
                     request.resource.data.email is string &&
                     request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
                     request.resource.data.email.size() <= 200 &&
@@ -120,7 +120,8 @@ service cloud.firestore {
                     optStr(request.resource.data, 'hearAbout', 200) &&
                     optStr(request.resource.data, 'referral', 200) &&
                     optStr(request.resource.data, 'additionalInfo', 2000) &&
-                    optStr(request.resource.data, 'turnstileToken', 4096);
+                    optStr(request.resource.data, 'turnstileToken', 4096) &&
+                    optStr(request.resource.data, 'outreachToken', 16);
       allow read, update, delete: if isAdmin();
     }
 
@@ -235,6 +236,45 @@ service cloud.firestore {
     match /liveViewers/{sessionId} {
       allow read, delete: if isAdmin();
       allow create, update: if false;
+    }
+
+    // Outreach emails: contacts (imported by an admin), tracking events and tagged visitors.
+    // Opens, clicks and visits are recorded by Cloud Functions (outreachTrack, outreachAction).
+    match /outreachContacts/{token} {
+      allow read, write: if isAdmin();
+    }
+    match /outreachEvents/{eventId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
+    }
+    match /outreachVisitors/{sessionId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if false;
+    }
+    match /doNotContact/{email} {
+      allow read, write: if isAdmin();
+    }
+
+    // Website live chat. The chat record (who, page, status) is admin only; visitors post
+    // through the chatSend function. Messages are readable by whoever holds the random
+    // chat id (the visitor's own browser), so the chat widget updates in real time.
+    match /chats/{chatId} {
+      allow read, write: if isAdmin();
+      match /messages/{messageId} {
+        allow read: if chatId.size() >= 20 || isAdmin();
+        allow create: if isAdmin() &&
+                      request.resource.data.from in ['admin', 'system'] &&
+                      request.resource.data.text is string &&
+                      request.resource.data.text.size() <= 2000;
+        allow update, delete: if isAdmin();
+      }
+    }
+    // "Anay started a chat with you": the visitor's browser watches the doc named after its
+    // own random session id. Written only by an admin.
+    match /chatInvites/{sessionId} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow write: if isAdmin();
     }
   }
 }

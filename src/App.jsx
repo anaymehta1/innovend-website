@@ -12,6 +12,12 @@ import FeedbackModal from './components/FeedbackModal';
 import { BusyOverlay } from './components/BusyOverlay';
 import { useScrollSpy } from './hooks/useScrollSpy';
 import { trackPageView, updatePresence, stopPresence, describeSection } from './services/analytics';
+import { captureOutreachToken, trackOutreachVisit } from './services/outreach';
+import ChatWidget from './components/ChatWidget';
+import { InterestPage, UnsubscribePage } from './pages/OutreachPages';
+
+// Outreach emails: remember ?r={token} before anything else reads the URL.
+captureOutreachToken();
 
 // Portals load on demand so the public home page stays fast on phones.
 const AdminPortal = React.lazy(() => import('./portal/AdminPortal'));
@@ -44,8 +50,11 @@ const InnoVendWebsite = () => {
   const closeModal = useCallback(() => setModal(null), []);
 
   const isWelcomeRoute = location.pathname === '/welcome';
+  const isInterestRoute = location.pathname === '/interested';
+  const isUnsubscribeRoute = location.pathname === '/unsubscribe';
+  const isOutreachRoute = isInterestRoute || isUnsubscribeRoute;
   const inviteParam = new URLSearchParams(location.search).get('invite');
-  const onPublic = !isWelcomeRoute && viewMode === 'home';
+  const onPublic = !isWelcomeRoute && !isOutreachRoute && viewMode === 'home';
 
   const activeSection = useScrollSpy(SECTION_IDS, { enabled: onPublic });
 
@@ -63,15 +72,15 @@ const InnoVendWebsite = () => {
   }, []);
 
   const goToSection = useCallback((id) => {
-    if (isWelcomeRoute || viewMode !== 'home') {
+    if (isWelcomeRoute || isOutreachRoute || viewMode !== 'home') {
       // Coming back from a portal (or the invite page): switch views first, then scroll.
       pendingSection.current = id;
-      if (isWelcomeRoute) navigate('/');
+      if (isWelcomeRoute || isOutreachRoute) navigate('/');
       setViewMode('home');
       return;
     }
     scrollToId(id);
-  }, [isWelcomeRoute, viewMode, navigate, scrollToId]);
+  }, [isWelcomeRoute, isOutreachRoute, viewMode, navigate, scrollToId]);
 
   useEffect(() => {
     if (!onPublic) return;
@@ -133,6 +142,7 @@ const InnoVendWebsite = () => {
     const section = isWelcomeRoute ? describeSection('/welcome') : describeSection(path, viewMode, modalName);
     trackPageView(path, section, isAdmin);
     updatePresence(path, section, isAdmin);
+    trackOutreachVisit(path, section, isAdmin);
   }, [location.pathname, viewMode, isAdmin, modal, showRequestTerms, showPrivacyPolicy, showTermsOfService, isWelcomeRoute]);
 
   useEffect(() => {
@@ -207,6 +217,10 @@ const InnoVendWebsite = () => {
           />
         )}
 
+        {isOutreachRoute && viewMode === 'home' && (isInterestRoute
+          ? <InterestPage onRequest={() => setModal('request')} onHome={() => goToSection('machines')} />
+          : <UnsubscribePage onHome={() => goToSection('home')} />)}
+
         {!isWelcomeRoute && viewMode === 'dashboard' && userProfile && !isAdminRole && (
           <React.Suspense fallback={<PortalLoading />}><ClientPortal onExit={() => setViewMode('home')} /></React.Suspense>
         )}
@@ -236,6 +250,12 @@ const InnoVendWebsite = () => {
       {showPrivacyPolicy && <PrivacyPolicyModal onClose={() => setShowPrivacyPolicy(false)} />}
       {showTermsOfService && <TermsOfServiceModal onClose={() => setShowTermsOfService(false)} />}
 
+      {!isWelcomeRoute && !inPortal && !isUnsubscribeRoute && (
+        <ChatWidget
+          section={isInterestRoute ? describeSection('/interested') : describeSection(activeSection === 'home' ? '/' : `/#${activeSection}`)}
+          onRequest={() => setModal('request')}
+        />
+      )}
       <BusyOverlay />
       <BackToTopButton />
       {!isWelcomeRoute && <CookieConsent onLearnMore={() => setShowPrivacyPolicy(true)} onDecline={() => stopPresence()} />}

@@ -1,7 +1,8 @@
 // "Request a Machine" form: 4 short steps, saved to Firestore (serviceRequests).
 // The server checks the CAPTCHA token and sends the confirmation and the admin alert
 // (onNewServiceRequest), so the browser no longer calls an email function directly.
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { getOutreachToken, lookupOutreach } from '../services/outreach';
 import { Check, X } from 'lucide-react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { Turnstile } from '@marsidev/react-turnstile';
@@ -46,6 +47,24 @@ export default function ServiceRequestModal({ onClose, onShowTerms, onSubmitted 
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const captchaRef = useRef(null);
+
+  // Visitors who came from an outreach email get their name, business and email filled in.
+  useEffect(() => {
+    let live = true;
+    lookupOutreach().then((r) => {
+      if (!live || !r) return;
+      const [first = '', ...rest] = String(r.contactName || '').split(/\s+/);
+      setF((p) => ({
+        ...p,
+        email: p.email || (r.email || '').slice(0, MAX.email),
+        firstName: p.firstName || first.slice(0, MAX.firstName),
+        lastName: p.lastName || rest.join(' ').slice(0, MAX.lastName),
+        businessName: p.businessName || (r.business || '').slice(0, MAX.businessName),
+        city: p.city || (r.city || '').slice(0, MAX.city),
+      }));
+    });
+    return () => { live = false; };
+  }, []);
   const uid = useId();
   const id = (k) => `${uid}-${k}`;
 
@@ -78,7 +97,8 @@ export default function ServiceRequestModal({ onClose, onShowTerms, onSubmitted 
     try {
       const payload = {};
       Object.keys(EMPTY).forEach((k) => { payload[k] = typeof f[k] === 'string' ? f[k].trim() : f[k]; });
-      await addDoc(collection(db, 'serviceRequests'), { ...payload, turnstileToken: token, submittedAt: serverTimestamp(), status: 'pending' });
+      const outreachToken = getOutreachToken();
+      await addDoc(collection(db, 'serviceRequests'), { ...payload, ...(outreachToken ? { outreachToken } : {}), turnstileToken: token, submittedAt: serverTimestamp(), status: 'pending' });
       onSubmitted('Thanks! Your request is in. We will reach out within 3 business days, and a confirmation is on its way to your email.');
     } catch (err) {
       setToken('');

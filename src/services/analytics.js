@@ -56,6 +56,8 @@ const PATH_NAMES = {
   '/#faq': 'FAQ',
   '/admin-access-secure-portal': 'Admin Login Page',
   '/welcome': 'Client Onboarding',
+  '/interested': 'Interested page (from email)',
+  '/unsubscribe': 'Unsubscribe page',
 };
 
 export const describeSection = (path, viewMode, modal) => {

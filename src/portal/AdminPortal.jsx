@@ -19,6 +19,8 @@ import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
 import { AdminDocuments } from './Documents';
 import AnalyticsTab from './AnalyticsTab';
+import OutreachTab from './OutreachTab';
+import LiveChatTab from './LiveChatTab';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
   fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
@@ -35,6 +37,8 @@ const TABS = [
   { id: 'machines', label: 'Machines', icon: Zap },
   { id: 'leads', label: 'Service Requests', icon: FileText },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'chat', label: 'Live chat', icon: MessageSquare },
+  { id: 'outreach', label: 'Outreach', icon: Send },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -222,6 +226,8 @@ export default function AdminPortal({ onExit }) {
         {tab === 'machines' && <MachinesTab {...ctx} />}
         {tab === 'leads' && <LeadsTab {...ctx} />}
         {tab === 'inbox' && <InboxTab {...ctx} />}
+        {tab === 'chat' && <LiveChatTab {...ctx} />}
+        {tab === 'outreach' && <OutreachTab {...ctx} />}
         {tab === 'analytics' && <AnalyticsTab />}
         {tab === 'security' && <SecurityTab />}
         {tab === 'settings' && <SettingsTab {...ctx} />}

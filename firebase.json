@@ -24,6 +24,18 @@
     ],
     "rewrites": [
       {
+        "source": "/o/**",
+        "function": "outreachTrack"
+      },
+      {
+        "source": "/i/**",
+        "function": "outreachTrack"
+      },
+      {
+        "source": "/u/**",
+        "function": "outreachTrack"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

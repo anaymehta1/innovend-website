@@ -33,6 +33,8 @@ export function PrivacyPolicyModal({ onClose }) {
                 <li><strong>Account Information:</strong> Username, password (encrypted), and account preferences</li>
                 <li><strong>Service Request Information:</strong> Details about your vending machine needs and preferences</li>
                 <li><strong>Usage Information:</strong> How you interact with our website and services, and your approximate city and state based on your internet connection. We do not store your IP address.</li>
+                <li><strong>Chat Messages:</strong> If you use the chat on our website, we save the conversation, the page you were on, and any contact details you share, so we can answer and follow up. The first replies come from an automated assistant.</li>
+                <li><strong>Email Engagement:</strong> Our business outreach emails may include a link and a small image that tell us if the email was opened, if a link was clicked, and which pages of our site were visited from it. You can unsubscribe with the link in any of these emails.</li>
                 <li><strong>Cookies and Tracking:</strong> We use cookies to enhance your browsing experience and analyze site traffic</li>
               </ul>
             </div>
