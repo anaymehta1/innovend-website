@@ -14,7 +14,7 @@ def render(f, proof=False, token="SAMPLE", img_src="cid:att0"):
 <tr><td style="background:#ffffff;padding:20px 28px 14px;border-top:4px solid #0891b2;border-bottom:1px solid #eef1f5"><a href="{base}/?r={token}" style="text-decoration:none;font:bold 22px Arial,Helvetica,sans-serif;color:#0b1730">Inno<span style="color:#0891b2">Vend</span></a>
 <span style="font:13px Arial,Helvetica,sans-serif;color:#6b7280;padding-left:8px">Local vending, North Potomac MD</span></td></tr>
 <tr><td style="padding:28px 28px 8px;font:16px/1.6 Arial,Helvetica,sans-serif;color:#1f2937">
-<p style="margin:0 0 16px">Hi {hl(first)},</p>
+<p style="margin:0 0 16px">{("Hi " + hl(first) + ",") if first else "Hello,"}</p>
 <p style="margin:0 0 16px">{hl(waitline)} I'd like to give them something to enjoy while they're there, at no cost to {hl(fac)}.</p>
 <p style="margin:0 0 16px">I'm Anay Mehta, owner of InnoVend, a local vending company in North Potomac. We place a modern touchscreen machine with cold drinks and snacks in your {hl(spot)}, and we do all the work: delivery, setup, stocking, cleaning and repairs. You just provide an outlet, WiFi and a few square feet.</p>
 </td></tr>
