@@ -5,19 +5,22 @@ import { httpsCallable } from 'firebase/functions';
 import { functions } from '../services/firebase';
 import { Card, Button, ErrorNote, SuccessNote, friendlyError, MACHINE_ID_RE } from './ui';
 
+// Kept outside the component: the Machines list reloads after a rename and remounts this card.
+let lastDone = '';
+
 export default function MachineIdFix({ machines }) {
   const longIds = machines.filter((m) => !MACHINE_ID_RE.test(m.id));
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [done, setDone] = useState('');
+  const [done, setDone] = useState(lastDone);
 
   if (!longIds.length && !done) return null;
   const run = async (apply) => {
     setBusy(apply ? 'apply' : 'preview'); setError('');
     try {
       const r = await httpsCallable(functions, 'shortenMachineIds')({ apply });
-      if (apply) { setDone(`Renamed ${r.data.plan.length} machine${r.data.plan.length === 1 ? '' : 's'}.`); setPlan(null); } else setPlan(r.data.plan);
+      if (apply) { lastDone = `Renamed ${r.data.plan.length} machine${r.data.plan.length === 1 ? '' : 's'}.`; setDone(`Renamed ${r.data.plan.length} machine${r.data.plan.length === 1 ? '' : 's'}.`); setPlan(null); } else setPlan(r.data.plan);
     } catch (e) { setError(friendlyError(e)); } finally { setBusy(''); }
   };
 
