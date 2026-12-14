@@ -195,6 +195,14 @@ const init = () => {}; // first time visitor: no cookie choice, never saw What's
   await page.screenshot({ path: `${shots}/10-admin-documents.png`, fullPage: true });
   await cp.waitForTimeout(2000);
   await cp.screenshot({ path: `${shots}/11-client-documents.png`, fullPage: true });
+  const dl = cp.waitForEvent('download', { timeout: 20000 });
+  await cp.click('button:has-text("Placement Agreement (signed)")');
+  const got = await dl;
+  const head = fs.readFileSync(await got.path()).slice(0, 5).toString();
+  log('client downloads shared doc through the function:', got.suggestedFilename(), head === '%PDF-');
+  const adl = page.waitForEvent('download', { timeout: 20000 });
+  await page.click('[data-testid=admin-documents] button:has-text("Internal pricing notes")');
+  log('admin downloads hidden doc:', (await adl).suggestedFilename());
   log('client sees shared doc:', await cp.locator('text=Placement Agreement (signed)').count(),
     '| hidden doc visible to client:', await cp.locator('text=Internal pricing notes').count());
   await page.waitForTimeout(1500);

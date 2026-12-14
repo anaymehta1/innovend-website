@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { db, auth } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
-import { ClientDocuments } from './Documents';
+import { ClientDocuments, FileLink } from './Documents';
 import {
   Modal, Field, Input, Select, Textarea, Button, Card, Empty, ErrorNote, SuccessNote, StatusBadge, Badge,
   fmtDate, timeAgo, toDate, fmtPhone, friendlyError, MACHINE_TYPES, cx,
@@ -225,7 +225,7 @@ function MachineCard({ m, onRequest }) {
         {m.status === 'pending-install' && !m.installDate && <p className="flex gap-2"><Clock className="w-4 h-4 text-gray-500" />Install date coming soon</p>}
         {m.stats?.lastRestocked && <p className="flex gap-2"><Package className="w-4 h-4 text-gray-500" />Last restocked {fmtDate(m.stats.lastRestocked)}</p>}
         {end && <p className="flex gap-2"><FileText className="w-4 h-4 text-gray-500" />Agreement through {fmtDate(end)}</p>}
-        {m.contractPdfUrl && <a href={m.contractPdfUrl} target="_blank" rel="noopener noreferrer" className="flex gap-2 text-blue-300"><FileText className="w-4 h-4" />View current contract <ExternalLink className="w-3 h-3 mt-1" /></a>}
+        {(m.contractPath || m.contractPdfUrl) && <FileLink kind="machine" id={m.id} name={`Contract ${m.machineId || ''}`.trim()} className="flex gap-2 text-blue-300"><FileText className="w-4 h-4" />Download current contract</FileLink>}
       </div>
       <div className="flex flex-wrap gap-2 mt-4">
         <Button variant="secondary" onClick={() => onRequest('restock')}><Package className="w-4 h-4" /> Restock</Button>

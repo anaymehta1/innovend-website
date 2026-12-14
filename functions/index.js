@@ -21,6 +21,9 @@ Object.assign(exports, onboarding);
 // Outreach email tracking and website live chat (outreachTrack, outreachAction, chatSend).
 Object.assign(exports, require('./outreach'));
 
+// Contract and document PDFs: opened only through fileDownload (fileDownload, stripFileLinks, secureContractFiles).
+Object.assign(exports, require('./files'));
+
 // Email is sent with Resend (https://resend.com). The API key is a Firebase secret:
 //   firebase functions:secrets:set RESEND_API_KEY --project innovend-980b3
 // Every function that sends email must list RESEND_API_KEY in runWith({ secrets }).

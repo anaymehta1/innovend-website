@@ -7,7 +7,7 @@ import {
   collection, doc, onSnapshot, query, orderBy, limit, getDocs, updateDoc, deleteDoc, setDoc, addDoc,
   serverTimestamp, Timestamp, deleteField,
 } from 'firebase/firestore';
-import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref as storageRef, uploadBytes, deleteObject } from 'firebase/storage';
 import { httpsCallable } from 'firebase/functions';
 import {
   Users, Building2, Zap, FileText, Inbox, BarChart3, Shield, Settings, UserPlus, Search, RefreshCw, Download,
@@ -17,9 +17,10 @@ import {
 import { db, storage, functions } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
-import { AdminDocuments } from './Documents';
+import { AdminDocuments, FileLink } from './Documents';
 import AnalyticsTab from './AnalyticsTab';
 import MachineIdFix from './MachineIdFix';
+import SecureFiles from './SecureFiles';
 import OutreachTab from './OutreachTab';
 import LiveChatTab from './LiveChatTab';
 import {
@@ -29,6 +30,8 @@ import {
 } from './ui';
 
 const call = (name) => httpsCallable(functions, name);
+// Storage path from an old permanent link (…/o/contracts%2Ffile.pdf?alt=media&token=…).
+const pathFromStorageUrl = (url) => { const x = /\/o\/([^?]+)/.exec(String(url || '')); try { return x ? decodeURIComponent(x[1]) : ''; } catch { return ''; } };
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -820,13 +823,14 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
   const isNew = !!item?.__new;
   const m = isNew ? {} : (machines.items.find((x) => x.id === item.id) || item);
   const knownSpot = !m.facilityLocation || FACILITY_LOCATIONS.includes(m.facilityLocation);
+  const savedPath = m.contractPath || pathFromStorageUrl(m.contractPdfUrl);
   const [f, setF] = useState({
     machineId: m.machineId || '', businessId: m.businessId || item?.businessId || '', assignedUsers: m.assignedUsers || [],
     machineType: m.machineType || 'combo', status: m.status || (isNew ? 'pending-install' : 'active'),
     facilityLocation: knownSpot ? (m.facilityLocation || '') : 'custom', facilityCustom: knownSpot ? '' : m.facilityLocation,
     address: m.location?.address || '', city: m.location?.city || '', state: m.location?.state || 'MD', zip: m.location?.zip || '',
     installDate: toInputDate(m.installDate), contractEndDate: toInputDate(m.contractEndDate), lastRestocked: toInputDate(m.stats?.lastRestocked),
-    contractPdfUrl: m.contractPdfUrl || '', notes: isNew ? '' : noteFor('machine', m.id, m.notes),
+    contractPath: savedPath, notes: isNew ? '' : noteFor('machine', m.id, m.notes),
   });
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -845,14 +849,14 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.type !== 'application/pdf') { setError('Please choose a PDF file.'); return; }
-    if (file.size > 15 * 1024 * 1024) { setError('PDF must be under 15 MB.'); return; }
+    if (file.size > 9 * 1024 * 1024) { setError('PDF must be under 9 MB.'); return; }
     setUploading(true); setError('');
     try {
-      const r = storageRef(storage, `contracts/${f.machineId || 'machine'}_${Date.now()}.pdf`);
-      await uploadBytes(r, file, { contentType: 'application/pdf' });
-      setF((prev) => ({ ...prev, contractPdfUrl: '' }));
-      const url = await getDownloadURL(r);
-      setF((prev) => ({ ...prev, contractPdfUrl: url }));
+      const path = `contracts/${(f.machineId || 'machine').replace(/[^A-Za-z0-9_-]/g, '')}_${Date.now()}.pdf`;
+      await uploadBytes(storageRef(storage, path), file, { contentType: 'application/pdf' });
+      // An upload not saved yet is removed if it gets replaced again before saving.
+      if (f.contractPath && f.contractPath !== savedPath) deleteObject(storageRef(storage, f.contractPath)).catch(() => {});
+      setF((prev) => ({ ...prev, contractPath: path }));
     } catch (err) { setError(`Upload failed: ${friendlyError(err)}`); } finally { setUploading(false); }
   };
 
@@ -874,7 +878,7 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
       location: { address: f.address.trim(), city: f.city.trim(), state: f.state.trim().toUpperCase(), zip: f.zip.trim() },
       installDate: ts(f.installDate),
       contractEndDate: ts(f.contractEndDate),
-      contractPdfUrl: f.contractPdfUrl || null,
+      contractPath: f.contractPath || null,
       'stats.lastRestocked': ts(f.lastRestocked),
       updatedAt: serverTimestamp(),
     };
@@ -883,7 +887,9 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
         const { 'stats.lastRestocked': lr, ...rest } = data;
         await setDoc(doc(db, 'machines', id), { ...rest, stats: { totalSales: 0, totalTransactions: 0, lastRestocked: lr }, contractSignedDate: null, machinePhotoUrl: null, createdAt: serverTimestamp() });
       } else {
-        await updateDoc(doc(db, 'machines', m.id), data);
+        await updateDoc(doc(db, 'machines', m.id), { ...data, contractPdfUrl: deleteField() });
+        // The old contract file is deleted once the new one is saved.
+        if (savedPath && savedPath !== f.contractPath) await deleteObject(storageRef(storage, savedPath)).catch(() => {});
       }
       // keep businesses.machines arrays in sync
       const oldBiz = isNew ? null : m.businessId;
@@ -966,10 +972,11 @@ function MachineModal({ item, onClose, businesses, users, machines, noteFor, sav
         <Field label="Contract PDF">
           <div className="flex flex-wrap gap-2 items-center">
             <label className="inline-flex items-center gap-2 px-3 py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 cursor-pointer text-sm font-semibold">
-              <Upload className="w-4 h-4" /> {uploading ? 'Uploading...' : f.contractPdfUrl ? 'Replace PDF' : 'Upload PDF'}
+              <Upload className="w-4 h-4" /> {uploading ? 'Uploading...' : f.contractPath ? 'Replace PDF' : 'Upload PDF'}
               <input type="file" accept="application/pdf" className="hidden" onChange={upload} disabled={uploading} />
             </label>
-            {f.contractPdfUrl && <a href={f.contractPdfUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-300 inline-flex items-center gap-1">View <ExternalLink className="w-3 h-3" /></a>}
+            {!isNew && savedPath && f.contractPath === savedPath && <FileLink kind="machine" id={m.id} name={`Contract ${m.machineId || m.id}`} className="text-sm text-blue-300" testId="machine-contract-view">Download</FileLink>}
+            {f.contractPath && f.contractPath !== savedPath && <span className="text-sm text-green-300" data-testid="machine-contract-ready">New PDF uploaded. Save to attach it.</span>}
           </div>
         </Field>
         <div className="sm:col-span-2"><NotesField value={f.notes} onChange={(v) => setF({ ...f, notes: v })} /></div>
@@ -1217,6 +1224,7 @@ function SecurityTab() {
   return (
     <div className="space-y-6">
       <SectionHeader title="Security"><Button variant="secondary" onClick={load} loading={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button></SectionHeader>
+      <SecureFiles />
       {data.errors.length > 0 && <ErrorNote>{data.errors.join('; ')}</ErrorNote>}
       <Card className="p-4 text-sm text-gray-300 space-y-1">
         <p className="font-bold text-white mb-1">How the portals are protected</p>

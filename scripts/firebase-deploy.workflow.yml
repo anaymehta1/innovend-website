@@ -1,0 +1,60 @@
+# New GitHub deploy workflow. Copy this over .github/workflows/firebase-deploy.yml on GitHub
+# (the access token used here is not allowed to change workflow files).
+
+name: Deploy to Firebase
+
+# Manual only. Pick the branch to deploy under "Run workflow" (Actions tab).
+# It used to run on every push to main, but main is behind the live site, so an automatic
+# run would have rolled the live site back.
+#
+# What it deploys: the website, Firestore rules, Storage rules, and each Cloud Function
+# BY NAME (the names exported by functions/index.js). It never uses a bare
+# "--only functions", so functions that live only in the console (like
+# updateCommandCenterMeta) are never deleted.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        run: npm run build
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_TURNSTILE_SITE_KEY: ${{ secrets.VITE_TURNSTILE_SITE_KEY }}
+
+      - name: Install Functions dependencies
+        run: cd functions && npm ci
+
+      - name: List functions by name
+        id: fns
+        run: |
+          NAMES=$(cd functions && node -e "console.log(Object.keys(require('./index.js')).map((n) => 'functions:' + n).join(','))")
+          echo "only=$NAMES" >> "$GITHUB_OUTPUT"
+          echo "Deploying: $NAMES"
+
+      - name: Deploy
+        run: |
+          npm install -g firebase-tools
+          firebase deploy --project innovend-980b3 --non-interactive --token "${{ secrets.FIREBASE_TOKEN }}" \
+            --only "hosting,firestore:rules,storage,${{ steps.fns.outputs.only }}"
