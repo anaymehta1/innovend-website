@@ -1017,6 +1017,48 @@ exports.onNewUserProfile = withEmail.firestore
   });
 
 // Exposed for index.js so the older notification triggers share the same look.
+/**
+ * Rename machines whose ID is not "VM" + 3 to 5 digits (like VM101) to the next free short ID.
+ * Dry run by default: returns the before/after list. With apply: true it renames and updates
+ * every reference (businesses.machines, users.machineId, clientRequests.machineId,
+ * onboardingInvites.machineIds). The old ID stays on the machine as legacyMachineId.
+ */
+exports.shortenMachineIds = functions.https.onCall(async (data, context) => {
+  await requireAdmin(context);
+  const apply = !!(data && data.apply === true);
+  const GOOD = /^VM\d{3,5}$/;
+  const machines = await db.collection('machines').get();
+  const nums = machines.docs.map((d) => /^VM(\d{3,5})$/.exec(d.id)).filter(Boolean).map((m) => Number(m[1]));
+  let next = Math.max(100, ...nums) + 1;
+  const bad = machines.docs.filter((d) => !GOOD.test(d.id)).sort((a, b) => a.id.localeCompare(b.id));
+  const plan = [];
+  for (const d of bad) {
+    const oldId = d.id;
+    const newId = `VM${String(next++).padStart(3, '0')}`;
+    const m = d.data();
+    const refs = {
+      businesses: await db.collection('businesses').where('machines', 'array-contains', oldId).get(),
+      users: await db.collection('users').where('machineId', '==', oldId).get(),
+      clientRequests: await db.collection('clientRequests').where('machineId', '==', oldId).get(),
+      invites: await db.collection('onboardingInvites').where('machineIds', 'array-contains', oldId).get(),
+    };
+    let businessName = '';
+    if (m.businessId) { const b = await db.collection('businesses').doc(m.businessId).get(); businessName = b.exists ? (b.data().businessName || '') : ''; }
+    plan.push({ oldId, newId, spot: m.facilityLocation || '', businessName, refs: { businesses: refs.businesses.size, users: refs.users.size, requests: refs.clientRequests.size, invites: refs.invites.size } });
+    if (!apply) continue;
+    const batch = db.batch();
+    batch.create(db.collection('machines').doc(newId), { ...m, machineId: newId, legacyMachineId: oldId, updatedAt: FieldValue.serverTimestamp() });
+    refs.businesses.forEach((b) => batch.update(b.ref, { machines: (b.data().machines || []).map((x) => (x === oldId ? newId : x)) }));
+    refs.users.forEach((u) => batch.update(u.ref, { machineId: newId }));
+    refs.clientRequests.forEach((r) => batch.update(r.ref, { machineId: newId }));
+    refs.invites.forEach((i) => batch.update(i.ref, { machineIds: (i.data().machineIds || []).map((x) => (x === oldId ? newId : x)) }));
+    batch.delete(d.ref);
+    await batch.commit();
+  }
+  if (apply && plan.length) await logActivity('machine_ids_shortened', `Renamed ${plan.length} machine ID${plan.length === 1 ? '' : 's'}: ${plan.map((p) => `${p.oldId} to ${p.newId}`).join(', ')}`.slice(0, 900), { by: context.auth.uid });
+  return { applied: apply, total: machines.size, plan };
+});
+
 // (non-enumerable so the Firebase CLI does not treat it as a function group)
 Object.defineProperty(exports, '_helpers', {
   value: { esc, layout, rows, notifyAdmins, logActivity, formatPhone, sendEmail },

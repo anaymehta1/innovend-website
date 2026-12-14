@@ -19,6 +19,7 @@ import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
 import { AdminDocuments } from './Documents';
 import AnalyticsTab from './AnalyticsTab';
+import MachineIdFix from './MachineIdFix';
 import OutreachTab from './OutreachTab';
 import LiveChatTab from './LiveChatTab';
 import {
@@ -794,6 +795,7 @@ function MachinesTab({ machines, businesses, setEditing }) {
         ])}><Download className="w-4 h-4" /> CSV</Button>
         <Button onClick={() => setEditing({ type: 'machine', item: { __new: true } })}><Plus className="w-4 h-4" /> Add machine</Button>
       </SectionHeader>
+      {machines.items.length > 0 && <MachineIdFix machines={machines.items} />}
       <LoadState source={machines}>
         <Card>
           {list.length === 0 && <Empty icon={Zap} title="No machines yet" />}
