@@ -20,7 +20,6 @@ import OnboardWizard, { InviteResult } from './OnboardWizard';
 import { AdminDocuments, FileLink } from './Documents';
 import AnalyticsTab from './AnalyticsTab';
 import MachineIdFix from './MachineIdFix';
-import SecureFiles from './SecureFiles';
 import OutreachTab from './OutreachTab';
 import LiveChatTab from './LiveChatTab';
 import {
@@ -1224,7 +1223,6 @@ function SecurityTab() {
   return (
     <div className="space-y-6">
       <SectionHeader title="Security"><Button variant="secondary" onClick={load} loading={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button></SectionHeader>
-      <SecureFiles />
       {data.errors.length > 0 && <ErrorNote>{data.errors.join('; ')}</ErrorNote>}
       <Card className="p-4 text-sm text-gray-300 space-y-1">
         <p className="font-bold text-white mb-1">How the portals are protected</p>
