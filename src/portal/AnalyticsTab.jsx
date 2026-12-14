@@ -1,7 +1,7 @@
 // Admin site analytics: any date range (all history is kept), estimated visitor
 // locations with service-area cities marked, live viewers and CSV export.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot, query, orderBy, limit, getDocs, where, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, query, orderBy, limit, getDocs, where, startAfter, Timestamp } from 'firebase/firestore';
 import { RefreshCw, Download, Eye, Users, BarChart3, MapPin, CalendarRange } from 'lucide-react';
 import { db } from '../services/firebase';
 import { Card, Button, Input, ErrorNote, fmtDate, timeAgo, toDate, friendlyError, exportCsv, cx } from './ui';
@@ -17,7 +17,8 @@ const SERVICE_CITIES = new Set([
 const inServiceArea = (v) => v.region === 'MD' && SERVICE_CITIES.has(v.city);
 const placeOf = (v) => (v.city ? `${v.city}${v.region ? `, ${v.region}` : ''}` : v.region ? `${v.region}${v.country ? `, ${v.country}` : ''}` : v.country || 'Unknown');
 
-const MAX_DOCS = 20000; // a safety cap on one load; the page says when it is hit
+const PAGE = 5000; // Firestore refuses a single query limit above 10,000, so load in pages
+const MAX_DOCS = 50000; // a safety cap on one load; the page says when it is hit
 const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -101,12 +102,19 @@ export default function AnalyticsTab() {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const parts = [collection(db, 'analytics')];
-      if (range.from) parts.push(where('timestamp', '>=', Timestamp.fromDate(range.from)));
-      parts.push(where('timestamp', '<', Timestamp.fromDate(range.to)), orderBy('timestamp', 'desc'), limit(MAX_DOCS));
-      const snap = await getDocs(query(...parts));
-      setViews(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setCapped(snap.size >= MAX_DOCS);
+      const base = [];
+      if (range.from) base.push(where('timestamp', '>=', Timestamp.fromDate(range.from)));
+      base.push(where('timestamp', '<', Timestamp.fromDate(range.to)), orderBy('timestamp', 'desc'));
+      const docs = [];
+      let last = null;
+      for (;;) {
+        const snap = await getDocs(query(collection(db, 'analytics'), ...base, ...(last ? [startAfter(last)] : []), limit(PAGE)));
+        docs.push(...snap.docs);
+        if (snap.size < PAGE || docs.length >= MAX_DOCS) break;
+        last = snap.docs[snap.docs.length - 1];
+      }
+      setViews(docs.map((d) => ({ id: d.id, ...d.data() })));
+      setCapped(docs.length >= MAX_DOCS);
     } catch (e) { setError(friendlyError(e)); } finally { setLoading(false); }
   }, [range]);
 
