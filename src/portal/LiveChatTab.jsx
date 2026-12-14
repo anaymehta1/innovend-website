@@ -195,7 +195,7 @@ function Conversation({ chat, me, presence }) {
     try {
       const batch = writeBatch(db);
       const ref = doc(db, 'chats', chat.id);
-      if (chat.status !== 'human') batch.set(doc(collection(ref, 'messages')), { from: 'system', text: 'Anay joined the chat.', at: serverTimestamp() });
+      if (chat.status !== 'human') batch.set(doc(collection(ref, 'messages')), { from: 'system', text: 'Someone from the InnoVend team joined the chat.', at: serverTimestamp() });
       batch.set(doc(collection(ref, 'messages')), { from: 'admin', text: body.slice(0, 2000), at: serverTimestamp(), by: me?.uid || null });
       batch.update(ref, { status: 'human', lastMessageAt: serverTimestamp(), lastFrom: 'admin', lastText: body.slice(0, 200), adminUnread: 0 });
       await batch.commit();
@@ -215,7 +215,7 @@ function Conversation({ chat, me, presence }) {
         <div className="flex flex-wrap gap-2">
           <Badge color={(STATUS[chat.status] || STATUS.bot).color}>{(STATUS[chat.status] || STATUS.bot).label}</Badge>
           {chat.status !== 'bot' && chat.status !== 'closed' && (
-            <Button variant="secondary" className="px-3 py-1.5 text-xs" disabled={busy} onClick={() => setStatus('bot', 'Anay stepped away. The assistant will answer, and Anay will see every message.')}>
+            <Button variant="secondary" className="px-3 py-1.5 text-xs" disabled={busy} onClick={() => setStatus('bot', 'Our team stepped away. The assistant will answer, and the team will see every message.')}>
               <Bot className="h-3.5 w-3.5" /> Let the assistant answer
             </Button>
           )}
@@ -251,7 +251,7 @@ function Conversation({ chat, me, presence }) {
 
 function NewChat({ target, me, onStarted, onCancel }) {
   const first = target.contactName ? ` ${String(target.contactName).split(/\s+/)[0]}` : '';
-  const [text, setText] = useState(`Hi${first}! I'm Anay, the owner of InnoVend. I saw you're checking out the site. Happy to answer any questions about getting a free machine${target.business ? ` at ${target.business}` : ''}.`);
+  const [text, setText] = useState(`Hi${first}! I'm with the InnoVend team. I saw you're checking out the site. Happy to answer any questions about getting a free machine${target.business ? ` at ${target.business}` : ''}.`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const start = async () => {

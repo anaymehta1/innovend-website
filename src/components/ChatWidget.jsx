@@ -120,7 +120,7 @@ export default function ChatWidget({ section = 'Home', onRequest }) {
           <header className="flex items-center justify-between bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-3">
             <div>
               <p className="font-semibold text-white">InnoVend</p>
-              <p className="text-xs text-white/85">{anayHere ? 'You are chatting with Anay' : 'Instant answers, and Anay is a tap away'}</p>
+              <p className="text-xs text-white/85">{anayHere ? 'You are chatting with the InnoVend team' : 'Instant answers, and our team is a tap away'}</p>
             </div>
             <button type="button" onClick={() => setOpen(false)} className="rounded-full p-1.5 text-white hover:bg-white/15" aria-label="Close chat">
               <X className="h-5 w-5" />
@@ -128,7 +128,7 @@ export default function ChatWidget({ section = 'Home', onRequest }) {
           </header>
 
           <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
-            <Bubble from="bot" text={`Hi${name ? ` ${name}` : ''}! I'm InnoVend's automated assistant. Ask me anything about getting a free vending machine at your location, or tap "Talk to a person" to reach Anay, the owner.`} />
+            <Bubble from="bot" text={`Hi${name ? ` ${name}` : ''}! I'm InnoVend's automated assistant. Ask me anything about getting a free vending machine at your location, or tap "Talk to a person" to reach our team.`} />
             {messages.map((m) => <Bubble key={m.id} from={m.from} text={m.text} />)}
             {sending && <p className="text-xs text-slate-400">Sending...</p>}
           </div>
@@ -175,7 +175,7 @@ function Bubble({ from, text }) {
         {!mine && (
           <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold text-cyan-300">
             {from === 'admin' ? <User className="h-3 w-3" /> : <Bot className="h-3 w-3" />}
-            {from === 'admin' ? 'Anay, InnoVend' : 'Assistant (automated)'}
+            {from === 'admin' ? 'InnoVend team' : 'Assistant (automated)'}
           </p>
         )}
         <p className="whitespace-pre-wrap break-words">{text}</p>

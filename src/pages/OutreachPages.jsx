@@ -39,7 +39,7 @@ export function InterestPage({ onRequest, onHome }) {
       {!state.loading && (
         <>
           <p className="mt-4 text-lg text-slate-300">
-            Anay, the owner of InnoVend, has your note{state.business ? ` for ${state.business}` : ''} and will reach out within 3 business days, usually much sooner.
+            The InnoVend team has your note{state.business ? ` for ${state.business}` : ''} and will reach out within 3 business days, usually much sooner.
           </p>
           <p className="mt-3 text-slate-400">You don't have to do any of the work. We handle the machine, the stocking and the upkeep, at no cost to you.</p>
           <div className="mt-8 grid gap-3 text-left sm:grid-cols-3">

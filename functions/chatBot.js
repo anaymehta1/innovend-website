@@ -22,7 +22,7 @@ const TOPICS = [
     id: 'human',
     re: /\b(human|person|real (person|someone)|someone|agent|representative|rep\b|anay|talk to|speak (to|with)|call me|phone call)\b/i,
     action: 'human',
-    text: "I'll get Anay, the owner, for you right now. He usually replies within a few minutes during the day. If you need to step away, leave your phone number or email here and he will reach out.",
+    text: "I'll get someone from our team for you right now. We usually reply within a few minutes during the day. If you need to step away, leave your phone number or email here and we will reach out.",
     quick: [],
   },
   {
@@ -59,7 +59,7 @@ const TOPICS = [
   {
     id: 'areas',
     re: /\b(area|areas|serve|service area|location|where|county|montgomery|rockville|gaithersburg|bethesda|germantown|potomac|clarksburg|olney|darnestown|silver spring|maryland|md)\b/i,
-    text: 'We serve Montgomery County, Maryland, including Rockville, Gaithersburg, Bethesda, Germantown, Potomac and North Potomac. If you are nearby but not sure, ask Anay and he will tell you.',
+    text: 'We serve Montgomery County, Maryland, including Rockville, Gaithersburg, Bethesda, Germantown, Potomac and North Potomac. If you are nearby but not sure, ask us and we will let you know.',
     quick: [QUICK.request, QUICK.human],
   },
   {
@@ -95,19 +95,19 @@ const TOPICS = [
   {
     id: 'insurance',
     re: /\b(insur\w*|liabilit\w*|damage|vandal\w*|theft|stolen|safe|safety|license\w*|legit|legitimate|trust)\b/i,
-    text: "InnoVend is a local Montgomery County business and we own and look after the machine, so its upkeep is on us. For specific questions about insurance or paperwork, Anay is happy to walk you through it.",
+    text: "InnoVend is a local Montgomery County business and we own and look after the machine, so its upkeep is on us. For specific questions about insurance or paperwork, our team is happy to walk you through it.",
     quick: [QUICK.human],
   },
   {
     id: 'contact',
     re: /\b(email|e-mail|phone number|contact|reach you|call you|text you)\b/i,
-    text: 'You can email hello@innovend.net, or leave your phone number or email right here and Anay will reach out.',
+    text: 'You can email hello@innovend.net, or leave your phone number or email right here and our team will reach out.',
     quick: [QUICK.human, QUICK.request],
   },
   {
     id: 'greeting',
     re: /^\s*(hi|hello|hey|yo|good (morning|afternoon|evening)|howdy|sup)\b[\s!.?]*$/i,
-    text: "Hi there! I can answer questions about getting a free vending machine at your location, or get Anay, the owner, for you. What would you like to know?",
+    text: "Hi there! I can answer questions about getting a free vending machine at your location, or get someone from our team for you. What would you like to know?",
     quick: DEFAULT_QUICK,
   },
   {
@@ -137,7 +137,7 @@ function botReply(message, { misses = 0 } = {}) {
       topic: 'contact_left',
       contact: { ...(email ? { email } : {}), ...(phone ? { phone } : {}) },
       action: 'human',
-      text: "Thanks! I've passed that to Anay and he will reach out soon. Anything else I can answer in the meantime?",
+      text: "Thanks! I've passed that to our team and we will reach out soon. Anything else I can answer in the meantime?",
       quick: [QUICK.free, QUICK.how],
     };
   }
@@ -150,13 +150,13 @@ function botReply(message, { misses = 0 } = {}) {
     return {
       topic: 'fallback_human',
       action: 'human',
-      text: "That one is best answered by Anay, the owner. I've let him know you're here. You can also leave your phone number or email and he'll reach out.",
+      text: "That one is best answered by our team. I've let them know you're here. You can also leave your phone number or email and we'll reach out.",
       quick: [],
     };
   }
   return {
     topic: 'fallback',
-    text: "I'm not sure I caught that. I can answer questions about cost, what you need to provide, how it works, products and service areas, or get Anay for you.",
+    text: "I'm not sure I caught that. I can answer questions about cost, what you need to provide, how it works, products and service areas, or get someone from our team for you.",
     quick: [QUICK.free, QUICK.need, QUICK.how, QUICK.human],
   };
 }
