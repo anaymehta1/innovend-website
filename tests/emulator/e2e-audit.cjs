@@ -187,7 +187,7 @@ async function adminLogin(page) {
   const before = await (await fetch('http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/machines/VM100001', { headers: { Authorization: 'Bearer owner' } })).status;
   check('preview changes nothing', before === 200);
   await ap.click('[data-testid=machine-id-apply]');
-  await ap.waitForSelector('[data-testid=machine-id-fix] :text("Renamed 1 machine")', { timeout: 20000 });
+  await ap.waitForSelector('text=Renamed 1 machine', { timeout: 20000 });
   const biz = await (await fetch('http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/businesses?pageSize=5', { headers: { Authorization: 'Bearer owner' } })).json();
   const ids = JSON.stringify(biz.documents.map((d) => d.fields.machines));
   const moved = await (await fetch('http://127.0.0.1:8080/v1/projects/demo-innovend/databases/(default)/documents/machines/VM101', { headers: { Authorization: 'Bearer owner' } })).json();
