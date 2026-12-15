@@ -32,6 +32,10 @@ const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 
 const RESEND_API_KEY = defineSecret('RESEND_API_KEY');
 const withEmail = functions.runWith({ secrets: [RESEND_API_KEY] });
+// Shared key for outreachRegister (the Mac send script). Set with
+//   firebase functions:secrets:set OUTREACH_REGISTER_KEY --project innovend-980b3
+// and kept on the Mac in the keychain item "innovend-outreach-register".
+const OUTREACH_REGISTER_KEY = defineSecret('OUTREACH_REGISTER_KEY');
 const HttpsError = functions.https.HttpsError;
 const SITE_URL = 'https://innovend.net';
 const ADMIN_URL = `${SITE_URL}/admin-access-secure-portal`;
@@ -383,3 +387,69 @@ exports.chatSend = withEmail.https.onCall(async (data) => {
 
 // Exported for tests.
 Object.defineProperty(exports, '_outreachInternals', { value: { botReply, TOKEN_RE }, enumerable: false });
+
+// ---------------------------------------------------------------------------
+// Outreach register: the send script adds each recipient right before emailing them, so the
+// Outreach tab tracks everyone with no manual import.
+// POST https://us-central1-innovend-980b3.cloudfunctions.net/outreachRegister
+//   Authorization: Bearer <OUTREACH_REGISTER_KEY>
+//   { "contacts": [{ token, business, contactName, email, category, city, phone, sentAt }] }  (max 500)
+//   or one contact object as the body.
+// Reply: { results: [{ token, ok, created?, skipped?: 'unsubscribed' | 'bad_token' | 'bad_email' }] }
+// Anyone on the do not contact list comes back skipped: 'unsubscribed'. Do not email them.
+// ---------------------------------------------------------------------------
+function keyMatches(given) {
+  let want = '';
+  try { want = OUTREACH_REGISTER_KEY.value(); } catch (e) { want = ''; }
+  if (!want || want.length < 24 || !given) return false;
+  const a = crypto.createHash('sha256').update(String(given)).digest();
+  const b = crypto.createHash('sha256').update(want).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+exports.outreachRegister = functions.runWith({ secrets: [OUTREACH_REGISTER_KEY] }).https.onRequest(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
+  const auth = String(req.get('authorization') || '');
+  if (!keyMatches(auth.startsWith('Bearer ') ? auth.slice(7).trim() : '')) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  const body = req.body || {};
+  const list = Array.isArray(body.contacts) ? body.contacts : [body];
+  if (!list.length || list.length > 500) { res.status(400).json({ error: 'Send 1 to 500 contacts' }); return; }
+
+  const emails = [...new Set(list.map((c) => clean(c && c.email, 200).toLowerCase()).filter(Boolean))];
+  const dnc = new Set();
+  for (let i = 0; i < emails.length; i += 100) {
+    const refs = emails.slice(i, i + 100).map((e) => db.collection('doNotContact').doc(e));
+    (await db.getAll(...refs)).forEach((d) => { if (d.exists) dnc.add(d.id); });
+  }
+  const tokens = list.map((c) => clean(c && c.token, 16)).filter((t) => TOKEN_RE.test(t));
+  const existing = new Set();
+  for (let i = 0; i < tokens.length; i += 100) {
+    const refs = tokens.slice(i, i + 100).map((t) => db.collection('outreachContacts').doc(t));
+    (await db.getAll(...refs)).forEach((d) => { if (d.exists) existing.add(d.id); });
+  }
+
+  const results = [];
+  const batch = db.batch();
+  for (const c of list) {
+    const token = clean(c && c.token, 16);
+    const email = clean(c && c.email, 200).toLowerCase();
+    if (!TOKEN_RE.test(token)) { results.push({ token, ok: false, skipped: 'bad_token' }); continue; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { results.push({ token, ok: false, skipped: 'bad_email' }); continue; }
+    if (dnc.has(email)) { results.push({ token, ok: false, skipped: 'unsubscribed' }); continue; }
+    const data = {
+      business: clean(c.business, 120), contactName: clean(c.contactName, 80), email,
+      category: clean(c.category, 60), city: clean(c.city, 80), phone: clean(c.phone, 30),
+      registeredAt: FieldValue.serverTimestamp(),
+    };
+    const sent = c.sentAt ? new Date(c.sentAt) : null;
+    if (sent && !Number.isNaN(sent.getTime())) data.sentAt = Timestamp.fromDate(sent);
+    const isNew = !existing.has(token);
+    if (isNew) Object.assign(data, { importedAt: FieldValue.serverTimestamp(), status: 'new', opens: 0, visits: 0 });
+    batch.set(db.collection('outreachContacts').doc(token), data, { merge: true });
+    results.push({ token, ok: true, created: isNew });
+  }
+  await batch.commit();
+  res.status(200).json({ results });
+});
+
