@@ -304,7 +304,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
         <div className="mx-auto grid max-w-7xl gap-12 px-4 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:px-8">
           <div>
             <SectionHeading center={false} eyebrow="FAQ" title="Questions, answered" text="Anything else on your mind? We are happy to help." />
-            <a href={`mailto:${CONTACT_EMAIL}`} className="mt-6 inline-flex items-center gap-2 font-semibold text-cyan-300 hover:text-cyan-200"><Mail className="h-4 w-4" /> {CONTACT_EMAIL}</a>
+            <a href={`mailto:${CONTACT_EMAIL}`} className="mt-6 inline-flex items-center gap-2 py-2 font-semibold text-cyan-300 hover:text-cyan-200"><Mail className="h-4 w-4" /> {CONTACT_EMAIL}</a>
           </div>
           <div className="border-t border-white/10">
             {FAQS.map((f, i) => (
@@ -341,7 +341,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
           <div>
             <h2 className="text-sm font-semibold text-white">Contact</h2>
             <ul className="mt-4 space-y-3 text-sm text-slate-400">
-              <li><a href={`mailto:${CONTACT_EMAIL}`} className="inline-flex items-center gap-2 hover:text-white"><Mail className="h-4 w-4" /> {CONTACT_EMAIL}</a></li>
+              <li><a href={`mailto:${CONTACT_EMAIL}`} className="inline-flex items-center gap-2 py-1.5 hover:text-white"><Mail className="h-4 w-4" /> {CONTACT_EMAIL}</a></li>
               <li className="flex items-start gap-2"><MapPin className="mt-0.5 h-4 w-4 flex-shrink-0" /> Based in North Potomac, MD. Serving Montgomery County.</li>
               <li className="flex items-center gap-2"><Clock className="h-4 w-4" /> We reply within 3 business days</li>
             </ul>
@@ -349,11 +349,11 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
           <div>
             <h2 className="text-sm font-semibold text-white">Links</h2>
             <ul className="mt-4 space-y-3 text-sm text-slate-400">
-              <li><button type="button" onClick={onRequest} className="hover:text-white">Request a Machine</button></li>
-              <li><button type="button" onClick={onLogin} className="hover:text-white">Client Log In</button></li>
-              <li><button type="button" onClick={onShowPrivacy} className="hover:text-white">Privacy Policy</button></li>
-              <li><button type="button" onClick={onShowTerms} className="hover:text-white">Terms of Service</button></li>
-              <li><button type="button" onClick={onFeedback} className="hover:text-white">Report a Website Issue</button></li>
+              <li><button type="button" onClick={onRequest} className="inline-block py-1.5 hover:text-white">Request a Machine</button></li>
+              <li><button type="button" onClick={onLogin} className="inline-block py-1.5 hover:text-white">Client Log In</button></li>
+              <li><button type="button" onClick={onShowPrivacy} className="inline-block py-1.5 hover:text-white">Privacy Policy</button></li>
+              <li><button type="button" onClick={onShowTerms} className="inline-block py-1.5 hover:text-white">Terms of Service</button></li>
+              <li><button type="button" onClick={onFeedback} className="inline-block py-1.5 hover:text-white">Report a Website Issue</button></li>
             </ul>
           </div>
         </div>
