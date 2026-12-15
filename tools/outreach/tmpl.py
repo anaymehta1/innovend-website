@@ -16,9 +16,9 @@ def render(f, proof=False, token="SAMPLE", img_src="cid:att0"):
 <tr><td style="padding:28px 28px 8px;font:16px/1.6 Arial,Helvetica,sans-serif;color:#1f2937">
 <p style="margin:0 0 16px">{("Hi " + hl(first) + ",") if first else "Hello,"}</p>
 <p style="margin:0 0 16px">{hl(waitline)} I'd like to give them something to enjoy while they're there, at no cost to {hl(fac)}.</p>
-<p style="margin:0 0 16px">I'm Anay Mehta, owner of InnoVend, a local vending company in North Potomac. We place a modern touchscreen machine with cold drinks and snacks in your {hl(spot)}, and we do all the work: delivery, setup, stocking, cleaning and repairs. You just provide an outlet, WiFi and a few square feet.</p>
+<p style="margin:0 0 16px">I'm Anay Mehta, owner of InnoVend, a local vending company in North Potomac. We place a modern drink and snack machine with card pay in your {hl(spot)}, and we do all the work: delivery, setup, stocking, cleaning and repairs. You just provide an outlet, WiFi and a few square feet.</p>
 </td></tr>
-<tr><td align="center" style="padding:4px 28px 8px"><img src="{img_src}" width="400" alt="Example of a modern touchscreen vending machine" style="display:block;width:100%;max-width:400px;height:auto;border:0;border-radius:10px"></td></tr>
+<tr><td align="center" style="padding:4px 28px 8px"><img src="{img_src}" width="400" alt="Example of a modern vending machine" style="display:block;width:100%;max-width:400px;height:auto;border:0;border-radius:10px"></td></tr>
 <tr><td style="padding:12px 28px 4px;font:16px/1.6 Arial,Helvetica,sans-serif;color:#1f2937">
 <table role="presentation" cellpadding="0" cellspacing="0" style="font:15px/1.5 Arial,Helvetica,sans-serif;color:#1f2937">
 <tr><td valign="top" style="color:#0891b2;font-weight:bold;padding:4px 10px 4px 0">&#10003;</td><td style="padding:4px 0"><b>A free perk your {hl(f['people'])} will notice</b>, right where they wait</td></tr>
@@ -58,7 +58,7 @@ def text(f, token):
 
 {f['waitline']} I'd like to give them something to enjoy while they're there, at no cost to {f['facility']}.
 
-I'm Anay Mehta, owner of InnoVend, a local vending company in North Potomac. We place a modern touchscreen machine with cold drinks and snacks in your {f['spot']}, and we do all the work: delivery, setup, stocking, cleaning and repairs. You just provide an outlet, WiFi and a few square feet.
+I'm Anay Mehta, owner of InnoVend, a local vending company in North Potomac. We place a modern drink and snack machine with card pay in your {f['spot']}, and we do all the work: delivery, setup, stocking, cleaning and repairs. You just provide an outlet, WiFi and a few square feet.
 
 - A perk your {f['people']} will notice, right where they wait
 - Zero work for your team
