@@ -5,7 +5,7 @@ import {
   addDoc, collection, doc, getDoc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 import { Bot, Bell, MessageSquare, Send, User, Eye, Copy, RefreshCw } from 'lucide-react';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { takePendingChatTarget, visitorLabel } from './outreachShared';
 import { Badge, Button, Card, Empty, ErrorNote, Input, SuccessNote, Textarea, copyText, cx, timeAgo, toDate, friendlyError } from './ui';
 

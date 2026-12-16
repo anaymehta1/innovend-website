@@ -6,7 +6,7 @@ import { getOutreachToken, lookupOutreach } from '../services/outreach';
 import { Check, X } from 'lucide-react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { Turnstile } from '@marsidev/react-turnstile';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { busy } from './BusyOverlay';
 import { Dialog } from './AuthModals';
 import { isEmail } from '../utils/validate';

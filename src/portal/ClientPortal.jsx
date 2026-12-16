@@ -6,7 +6,8 @@ import {
   Zap, MapPin, Calendar, FileText, Package, AlertTriangle, DollarSign, Wrench, MessageSquare, Plus, Mail, Phone,
   User, KeyRound, CheckCircle2, Clock, ShoppingBasket, ExternalLink, LogOut,
 } from 'lucide-react';
-import { db, auth } from '../services/firebase';
+import { auth } from '../services/firebase';
+import { db } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { ClientDocuments, FileLink } from './Documents';
 import {

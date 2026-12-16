@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, query, orderBy, limit, getDocs, where, startAfter, Timestamp } from 'firebase/firestore';
 import { RefreshCw, Download, Eye, Users, BarChart3, MapPin, CalendarRange } from 'lucide-react';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { Card, Button, Input, ErrorNote, fmtDate, timeAgo, toDate, friendlyError, exportCsv, cx } from './ui';
 
 // Montgomery County, MD places we serve. Matched against the estimated city.

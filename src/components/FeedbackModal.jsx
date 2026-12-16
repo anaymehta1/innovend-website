@@ -2,7 +2,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Bug, CheckCircle2, HelpCircle, Lightbulb, MessageSquare } from 'lucide-react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { busy } from './BusyOverlay';
 import { Dialog } from './AuthModals';

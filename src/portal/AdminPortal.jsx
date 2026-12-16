@@ -14,7 +14,9 @@ import {
   Edit, Trash2, Mail, Send, Ban, CheckCircle2, AlertTriangle, Copy, LayoutDashboard, Plus, Activity,
   ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X,
 } from 'lucide-react';
-import { db, storage, functions } from '../services/firebase';
+import { functions } from '../services/firebase';
+import { db } from '../services/db';
+import { storage } from '../services/storage';
 import { useAuth } from '../contexts/AuthContext';
 import OnboardWizard, { InviteResult } from './OnboardWizard';
 import { AdminDocuments, FileLink } from './Documents';

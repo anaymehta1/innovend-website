@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { Mail, Eye, MousePointerClick, Globe, FileText, MailX, Upload, Download, MessageSquare, Search } from 'lucide-react';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { Badge, Button, Card, Empty, ErrorNote, Input, Select, SuccessNote, Textarea, cx, exportCsv, fmtDate, timeAgo, toDate, friendlyError } from './ui';
 import { outreachLinks, setPendingChatTarget } from './outreachShared';
 

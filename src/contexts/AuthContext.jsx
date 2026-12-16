@@ -4,8 +4,7 @@ import {
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../services/firebase';
+import { auth } from '../services/firebase';
 
 const AuthContext = createContext({});
 
@@ -48,6 +47,8 @@ export const AuthProvider = ({ children }) => {
         // client dashboard on reload).
         let profile = null;
         try {
+          // Firestore loads only once someone is signed in (keeps the home page light).
+          const [{ doc, getDoc }, { db }] = await Promise.all([import('firebase/firestore'), import('../services/db')]);
           const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
           if (userDoc.exists()) {
             profile = { uid: firebaseUser.uid, ...userDoc.data() };

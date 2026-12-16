@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, X, Bot, User } from 'lucide-react';
 import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions } from '../services/firebase';
+import { functions } from '../services/firebase';
+import { db } from '../services/db';
 import { getSessionId } from '../services/analytics';
 import { getOutreachToken, lookupOutreach } from '../services/outreach';
 

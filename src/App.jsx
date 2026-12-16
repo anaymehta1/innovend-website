@@ -2,19 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 import { BackToTopButton, CookieConsent, OfflineIndicator } from './components/UIComponents';
-import { PrivacyPolicyModal } from './pages/PrivacyPolicy';
-import { TermsOfServiceModal } from './pages/TermsOfService';
 import SiteNav from './components/SiteNav';
 import PublicHome from './pages/PublicHome';
-import { AdminLoginModal, ForgotPasswordModal, LoginModal, SignupModal, SuccessModal } from './components/AuthModals';
-import ServiceRequestModal, { RequestTermsModal } from './components/ServiceRequestModal';
-import FeedbackModal from './components/FeedbackModal';
 import { BusyOverlay } from './components/BusyOverlay';
 import { useScrollSpy } from './hooks/useScrollSpy';
 import { trackPageView, updatePresence, stopPresence, describeSection } from './services/analytics';
 import { captureOutreachToken, trackOutreachVisit } from './services/outreach';
-import ChatWidget from './components/ChatWidget';
-import { InterestPage, UnsubscribePage } from './pages/OutreachPages';
 
 // Outreach emails: remember ?r={token} before anything else reads the URL.
 captureOutreachToken();
@@ -23,6 +16,34 @@ captureOutreachToken();
 const AdminPortal = React.lazy(() => import('./portal/AdminPortal'));
 const ClientPortal = React.lazy(() => import('./portal/ClientPortal'));
 const WelcomePage = React.lazy(() => import('./portal/WelcomePage'));
+// Pop-ups, the chat box and the email landing pages also load on demand: they are not needed
+// to draw the home page. They are fetched in the background right after the page appears.
+const pick = (load, name) => React.lazy(() => load().then((m) => ({ default: m[name] })));
+const loadAuth = () => import('./components/AuthModals');
+const loadRequest = () => import('./components/ServiceRequestModal');
+const loadChat = () => import('./components/ChatWidget');
+const loadOutreachPages = () => import('./pages/OutreachPages');
+const LoginModal = pick(loadAuth, 'LoginModal');
+const SignupModal = pick(loadAuth, 'SignupModal');
+const AdminLoginModal = pick(loadAuth, 'AdminLoginModal');
+const ForgotPasswordModal = pick(loadAuth, 'ForgotPasswordModal');
+const SuccessModal = pick(loadAuth, 'SuccessModal');
+const ServiceRequestModal = pick(loadRequest, 'default');
+const RequestTermsModal = pick(loadRequest, 'RequestTermsModal');
+const FeedbackModal = React.lazy(() => import('./components/FeedbackModal'));
+const PrivacyPolicyModal = pick(() => import('./pages/PrivacyPolicy'), 'PrivacyPolicyModal');
+const TermsOfServiceModal = pick(() => import('./pages/TermsOfService'), 'TermsOfServiceModal');
+const ChatWidget = React.lazy(loadChat);
+const InterestPage = pick(loadOutreachPages, 'InterestPage');
+const UnsubscribePage = pick(loadOutreachPages, 'UnsubscribePage');
+const NotFoundPage = React.lazy(() => import('./pages/NotFound'));
+if (typeof window !== 'undefined') {
+  const warm = () => { loadRequest(); loadAuth(); loadChat(); };
+  window.addEventListener('load', () => (window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 3000 }) : setTimeout(warm, 1500)), { once: true });
+}
+// Paths the site knows; anything else shows the "page not found" page.
+const KNOWN_PATHS = new Set(['/', '/index.html', '/welcome', '/interested', '/unsubscribe', '/admin-access-secure-portal']);
+
 const PortalLoading = () => (
   <div className="flex min-h-screen items-center justify-center pt-16 text-slate-400" role="status">Loading...</div>
 );
@@ -53,8 +74,9 @@ const InnoVendWebsite = () => {
   const isInterestRoute = location.pathname === '/interested';
   const isUnsubscribeRoute = location.pathname === '/unsubscribe';
   const isOutreachRoute = isInterestRoute || isUnsubscribeRoute;
+  const isNotFound = !KNOWN_PATHS.has(location.pathname.replace(/\/+$/, '') || '/');
   const inviteParam = new URLSearchParams(location.search).get('invite');
-  const onPublic = !isWelcomeRoute && !isOutreachRoute && viewMode === 'home';
+  const onPublic = !isWelcomeRoute && !isOutreachRoute && !isNotFound && viewMode === 'home';
 
   const activeSection = useScrollSpy(SECTION_IDS, { enabled: onPublic });
 
@@ -72,15 +94,15 @@ const InnoVendWebsite = () => {
   }, []);
 
   const goToSection = useCallback((id) => {
-    if (isWelcomeRoute || isOutreachRoute || viewMode !== 'home') {
+    if (isWelcomeRoute || isOutreachRoute || isNotFound || viewMode !== 'home') {
       // Coming back from a portal (or the invite page): switch views first, then scroll.
       pendingSection.current = id;
-      if (isWelcomeRoute || isOutreachRoute) navigate('/');
+      if (isWelcomeRoute || isOutreachRoute || isNotFound) navigate('/');
       setViewMode('home');
       return;
     }
     scrollToId(id);
-  }, [isWelcomeRoute, isOutreachRoute, viewMode, navigate, scrollToId]);
+  }, [isWelcomeRoute, isOutreachRoute, isNotFound, viewMode, navigate, scrollToId]);
 
   useEffect(() => {
     if (!onPublic) return;
@@ -217,9 +239,13 @@ const InnoVendWebsite = () => {
           />
         )}
 
-        {isOutreachRoute && viewMode === 'home' && (isInterestRoute
-          ? <InterestPage onRequest={() => setModal('request')} onHome={() => goToSection('machines')} />
-          : <UnsubscribePage onHome={() => goToSection('home')} />)}
+        {isOutreachRoute && viewMode === 'home' && (
+          <React.Suspense fallback={<PortalLoading />}>{isInterestRoute
+            ? <InterestPage onRequest={() => setModal('request')} onHome={() => goToSection('machines')} />
+            : <UnsubscribePage onHome={() => goToSection('home')} />}</React.Suspense>)}
+        {isNotFound && viewMode === 'home' && (
+          <React.Suspense fallback={<PortalLoading />}><NotFoundPage onHome={() => goToSection('home')} onRequest={() => setModal('request')} /></React.Suspense>
+        )}
 
         {!isWelcomeRoute && viewMode === 'dashboard' && userProfile && !isAdminRole && (
           <React.Suspense fallback={<PortalLoading />}><ClientPortal onExit={() => setViewMode('home')} /></React.Suspense>
@@ -230,6 +256,7 @@ const InnoVendWebsite = () => {
         )}
       </main>
 
+      <React.Suspense fallback={null}>
       {modal === 'request' && (
         <ServiceRequestModal
           onClose={closeModal}
@@ -249,12 +276,13 @@ const InnoVendWebsite = () => {
       {successMessage && <SuccessModal message={successMessage} onClose={() => setSuccessMessage('')} />}
       {showPrivacyPolicy && <PrivacyPolicyModal onClose={() => setShowPrivacyPolicy(false)} />}
       {showTermsOfService && <TermsOfServiceModal onClose={() => setShowTermsOfService(false)} />}
+      </React.Suspense>
 
-      {!isWelcomeRoute && !inPortal && !isUnsubscribeRoute && (
-        <ChatWidget
+      {!isWelcomeRoute && !inPortal && !isUnsubscribeRoute && !isNotFound && (
+        <React.Suspense fallback={null}><ChatWidget
           section={isInterestRoute ? describeSection('/interested') : describeSection(activeSection === 'home' ? '/' : `/#${activeSection}`)}
           onRequest={() => setModal('request')}
-        />
+        /></React.Suspense>
       )}
       <BusyOverlay />
       <BackToTopButton />

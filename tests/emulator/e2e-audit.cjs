@@ -203,6 +203,20 @@ async function adminLogin(page) {
   await ap.waitForSelector('[data-testid=hero]');
   check('Back to Website shows the public page', true);
 
+  // ---------------- Page not found
+  const nf = await browser.newPage();
+  await nf.goto(`${BASE}/some-old-link`);
+  await nf.waitForSelector('[data-testid=not-found]', { timeout: 15000 });
+  check('unknown address shows the page not found page', (await nf.title()).includes('Page not found'));
+  check('page not found is hidden from search', (await nf.locator('meta[name=robots][content=noindex]').count()) === 1);
+  await nf.click('[data-testid=not-found] button:has-text("Go to the home page")');
+  await nf.waitForSelector('[data-testid=hero]');
+  check('page not found button goes home', (await nf.evaluate(() => location.pathname)) === '/');
+  await nf.goto(`${BASE}/some-old-link`); await nf.waitForSelector('[data-testid=not-found]');
+  await nf.click('nav a[aria-label="InnoVend home"]'); await nf.waitForSelector('[data-testid=hero]');
+  check('logo goes home from page not found', (await nf.evaluate(() => location.pathname)) === '/');
+  await nf.close();
+
   // ---------------- Mobile
   const mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await mob.addInitScript(() => localStorage.setItem('cookieConsent', 'accepted'));

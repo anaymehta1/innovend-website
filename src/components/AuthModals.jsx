@@ -8,7 +8,7 @@ import { AlertTriangle, Check, CheckCircle2, Mail, ShieldCheck, X } from 'lucide
 import { doc, getDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { Turnstile } from '@marsidev/react-turnstile';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { busy } from './BusyOverlay';
 import { PasswordStrengthIndicator } from './UIComponents';
