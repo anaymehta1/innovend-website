@@ -21,3 +21,6 @@ Admin sign in needs the emailed code (the tests read it from /tmp/emails.jsonl);
 session has no admin rights in the rules. Without the full `playwright` package, install
 `playwright-core` anywhere and run with `NODE_PATH=<that>/node_modules PW_CHANNEL=chrome`.
 The Firestore emulator needs Java 11+ on PATH.
+
+Vending Ops (Dec 16 2026): `node tests/emulator/vendops.cjs` loads the catalog, sets up a planogram,
+records a purchase, logs a service visit and checks stock, reports and screenshots (Turnstile is stubbed in the test).
