@@ -108,7 +108,7 @@ function FaqItem({ q, a, open, onToggle, id }) {
   );
 }
 
-export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShowTerms, onFeedback, onLogin }) {
+export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShowTerms, onFeedback, onLogin, onRefund }) {
   const [openFaq, setOpenFaq] = useState(0);
   const year = new Date().getFullYear();
 
@@ -353,6 +353,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
               <li><button type="button" onClick={onLogin} className="inline-block py-1.5 hover:text-white">Client Log In</button></li>
               <li><button type="button" onClick={onShowPrivacy} className="inline-block py-1.5 hover:text-white">Privacy Policy</button></li>
               <li><button type="button" onClick={onShowTerms} className="inline-block py-1.5 hover:text-white">Terms of Service</button></li>
+              <li><button type="button" onClick={onRefund} className="inline-block py-1.5 hover:text-white">Request a Refund</button></li>
               <li><button type="button" onClick={onFeedback} className="inline-block py-1.5 hover:text-white">Report a Website Issue</button></li>
             </ul>
           </div>

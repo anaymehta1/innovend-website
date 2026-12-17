@@ -1134,6 +1134,85 @@ exports.onNewFeedback = withEmail.firestore
   });
 
 /**
+ * Firestore trigger: the public refund form (QR code on machine signs, footer link).
+ * Verifies the CAPTCHA, emails the customer a copy with their reference number, and emails admins.
+ */
+const REFUND_PROBLEMS = {
+  'no-vend': 'Paid, but nothing came out', 'double-charge': 'Charged more than once', 'wrong-item': 'Got the wrong item',
+  stuck: 'Item got stuck', 'bad-item': 'Item was damaged or expired', other: 'Something else',
+};
+const REFUND_PAYMENTS = { card: 'Credit or debit card', 'apple-pay': 'Apple Pay', 'google-pay': 'Google Pay', cash: 'Cash or coins' };
+const refundWhen = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(v || ''));
+  if (!m) return String(v || '');
+  const h = Number(m[4]);
+  return `${Number(m[2])}/${Number(m[3])}/${m[1]} at ${((h + 11) % 12) + 1}:${m[5]} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
+exports.onNewRefundRequest = withEmail.firestore
+  .document('refundRequests/{requestId}')
+  .onCreate(async (snap, context) => {
+    const { notifyAdmins, formatPhone, logActivity } = onboarding._helpers;
+    try {
+      const r = snap.data();
+      const code = context.params.requestId.slice(0, 6).toUpperCase();
+      const human = r.turnstileToken ? await verifyTurnstileToken(r.turnstileToken, true) : false;
+      await snap.ref.update({ turnstileToken: FieldValue.delete(), captchaVerified: human, code, ...(human ? {} : { status: 'spam' }) });
+      if (!human) {
+        await logActivity('refund_spam', `Blocked a refund request that failed the CAPTCHA (${clean(r.email, 80)})`, { requestId: context.params.requestId });
+        return { success: false };
+      }
+      const rows = [
+        ['Reference', code],
+        ['What happened', REFUND_PROBLEMS[r.problem] || r.problem],
+        ['Item', r.item],
+        ['Amount', `$${r.amount}`],
+        ['When', refundWhen(r.purchasedAt)],
+        ['Paid with', `${REFUND_PAYMENTS[r.payment] || r.payment}${r.cardLast4 ? ` ending ${r.cardLast4}` : ''}`],
+        ['Location', r.location],
+        ['Machine ID', r.machineId],
+      ];
+      const to = normEmail(r.email);
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+        const list = rows.filter(([, v]) => v).map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}</li>`).join('');
+        const text = rows.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n');
+        sendEmail(
+          to,
+          `Refund request ${code} received - InnoVend`,
+          brandedEmail({
+            preheader: `We got your refund request (reference ${code}).`,
+            title: 'We got your refund request',
+            bodyHtml: `
+      <p>Hi ${escapeHtml(String(r.name || '').split(' ')[0])},</p>
+      <p>Sorry about the trouble with our machine. We received your refund request and will reply within 3 business days.</p>
+      <ul>${list}</ul>
+      <p>If you have more photos or details, reply to this email or write to <a href="mailto:hello@innovend.net">hello@innovend.net</a> with reference <strong>${code}</strong>.</p>
+      <p style="margin:0;">Thank you,<br>The InnoVend Team</p>`,
+          }),
+          `We got your refund request (reference ${code}).\n\nWe will reply within 3 business days.\n\n${text}\n\nMore photos or details? Email hello@innovend.net with reference ${code}.\n\nThe InnoVend Team`
+        ).catch((e) => console.error('Refund confirmation failed:', e));
+      }
+      await notifyAdmins(
+        `Refund request ${code}: $${r.amount} at ${clean(r.location, 60)} - InnoVend`,
+        'New refund request',
+        [
+          ...rows,
+          ['Name', r.name],
+          ['Email', r.email],
+          ['Phone', formatPhone(r.phone)],
+          ['Details', r.details],
+          ['Photos', r.photoCount ? `${r.photoCount} (open the Refunds tab in the admin portal)` : 'None'],
+        ]
+      );
+      await logActivity('refund_request', `Refund request ${code}: $${r.amount} ${clean(r.item, 60)} at ${clean(r.location, 60)}`, { requestId: context.params.requestId });
+      return { success: true };
+    } catch (error) {
+      console.error('Error handling refund request:', error);
+      return { success: false };
+    }
+  });
+
+/**
  * Firestore trigger: Log and notify on failed admin login attempts
  */
 exports.onFailedAdminLogin = withEmail.firestore

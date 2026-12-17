@@ -122,7 +122,7 @@ exports.fileDownload = functions.runWith({ memory: '256MB', timeoutSeconds: 60 }
 // A new upload gets a permanent download token from Firebase. Remove it, so the only way to
 // open the file is through fileDownload.
 exports.stripFileLinks = functions.runWith({ memory: '512MB' }).storage.object().onFinalize(async (object) => {
-  if (!object.name || !object.name.startsWith('contracts/')) return null;
+  if (!object.name || !/^(contracts|refunds)\//.test(object.name)) return null;
   if (!object.metadata || !object.metadata.firebaseStorageDownloadTokens) return null;
   await dropLinks(bucket().file(object.name));
   return null;

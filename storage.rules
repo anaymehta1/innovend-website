@@ -9,6 +9,18 @@ service firebase.storage {
         request.auth.token.auth_time in request.auth.token.get('a2f', []) &&
         firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
+    // Refund form photos: anyone may add up to the number of photos their refund request
+    // said it has, within 30 minutes of sending it. JPEG only (the form shrinks photos first),
+    // under 2 MB, no overwriting. Only admins can open them.
+    match /refunds/{requestId}/{file} {
+      allow create: if request.resource.contentType == 'image/jpeg' &&
+        request.resource.size < 2 * 1024 * 1024 &&
+        file in ['1.jpg', '2.jpg', '3.jpg'] &&
+        firestore.exists(/databases/(default)/documents/refundRequests/$(requestId)) &&
+        int(file[0:1]) <= firestore.get(/databases/(default)/documents/refundRequests/$(requestId)).data.photoCount &&
+        firestore.get(/databases/(default)/documents/refundRequests/$(requestId)).data.submittedAt > request.time - duration.value(30, 'm');
+      allow read, delete: if isAdmin();
+    }
     match /contracts/{file} {
       allow create, update: if isAdmin() && request.resource.contentType == 'application/pdf' && request.resource.size < 15 * 1024 * 1024;
       allow delete: if isAdmin();

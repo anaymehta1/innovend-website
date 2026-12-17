@@ -12,7 +12,7 @@ import { httpsCallable } from 'firebase/functions';
 import {
   Users, Building2, Zap, FileText, Inbox, BarChart3, Shield, Settings, UserPlus, Search, RefreshCw, Download,
   Edit, Trash2, Mail, Send, Ban, CheckCircle2, AlertTriangle, Copy, LayoutDashboard, Plus, Activity,
-  ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X, Package,
+  ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X, Package, Receipt,
 } from 'lucide-react';
 import { functions } from '../services/firebase';
 import { db } from '../services/db';
@@ -24,6 +24,7 @@ import AnalyticsTab from './AnalyticsTab';
 import MachineIdFix from './MachineIdFix';
 import OutreachTab from './OutreachTab';
 import LiveChatTab from './LiveChatTab';
+import RefundsTab from './RefundsTab';
 import VendOps from './VendOps';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
@@ -45,6 +46,7 @@ const TABS = [
   { id: 'leads', label: 'Service Requests', icon: FileText },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'chat', label: 'Live chat', icon: MessageSquare },
+  { id: 'refunds', label: 'Refunds', icon: Receipt },
   { id: 'outreach', label: 'Outreach', icon: Send },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'security', label: 'Security', icon: Shield },
@@ -235,6 +237,7 @@ export default function AdminPortal({ onExit }) {
         {tab === 'leads' && <LeadsTab {...ctx} />}
         {tab === 'inbox' && <InboxTab {...ctx} />}
         {tab === 'chat' && <LiveChatTab {...ctx} />}
+        {tab === 'refunds' && <RefundsTab />}
         {tab === 'outreach' && <OutreachTab {...ctx} />}
         {tab === 'analytics' && <AnalyticsTab />}
         {tab === 'security' && <SecurityTab />}

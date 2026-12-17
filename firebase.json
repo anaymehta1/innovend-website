@@ -79,7 +79,7 @@
         ]
       },
       {
-        "source": "/@(admin-access-secure-portal|welcome|unsubscribe)",
+        "source": "/@(admin-access-secure-portal|welcome|unsubscribe|refund)",
         "headers": [
           {
             "key": "X-Robots-Tag",

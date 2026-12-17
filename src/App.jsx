@@ -31,6 +31,7 @@ const SuccessModal = pick(loadAuth, 'SuccessModal');
 const ServiceRequestModal = pick(loadRequest, 'default');
 const RequestTermsModal = pick(loadRequest, 'RequestTermsModal');
 const FeedbackModal = React.lazy(() => import('./components/FeedbackModal'));
+const RefundModal = React.lazy(() => import('./components/RefundModal'));
 const PrivacyPolicyModal = pick(() => import('./pages/PrivacyPolicy'), 'PrivacyPolicyModal');
 const TermsOfServiceModal = pick(() => import('./pages/TermsOfService'), 'TermsOfServiceModal');
 const ChatWidget = React.lazy(loadChat);
@@ -42,7 +43,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('load', () => (window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 3000 }) : setTimeout(warm, 1500)), { once: true });
 }
 // Paths the site knows; anything else shows the "page not found" page.
-const KNOWN_PATHS = new Set(['/', '/index.html', '/welcome', '/interested', '/unsubscribe', '/admin-access-secure-portal']);
+const KNOWN_PATHS = new Set(['/', '/index.html', '/welcome', '/interested', '/unsubscribe', '/admin-access-secure-portal', '/refund']);
 
 const PortalLoading = () => (
   <div className="flex min-h-screen items-center justify-center pt-16 text-slate-400" role="status">Loading...</div>
@@ -151,6 +152,15 @@ const InnoVendWebsite = () => {
     }
   }, [location.pathname, isAdmin, navigate]);
 
+  // /refund (the QR code on machine signs) opens the refund form over the home page.
+  useEffect(() => {
+    if (location.pathname.replace(/\/+$/, '') === '/refund') setModal('refund');
+  }, [location.pathname]);
+  const closeRefund = useCallback(() => {
+    setModal(null);
+    if (location.pathname.replace(/\/+$/, '') === '/refund') navigate('/', { replace: true });
+  }, [location.pathname, navigate]);
+
   // ?login=1 (used by password reset emails) opens the client log in.
   useEffect(() => {
     if (new URLSearchParams(location.search).get('login') === '1' && !isAuthenticated) setModal('login');
@@ -236,6 +246,7 @@ const InnoVendWebsite = () => {
             onShowPrivacy={() => setShowPrivacyPolicy(true)}
             onShowTerms={() => setShowTermsOfService(true)}
             onFeedback={() => setModal('feedback')}
+            onRefund={() => setModal('refund')}
           />
         )}
 
@@ -271,6 +282,7 @@ const InnoVendWebsite = () => {
       {modal === 'admin' && <AdminLoginModal onClose={closeAdminLogin} onDone={afterLogin} />}
       {modal === 'forgot' && <ForgotPasswordModal onClose={closeModal} onBackToLogin={() => setModal('login')} />}
       {modal === 'feedback' && <FeedbackModal onClose={closeModal} />}
+      {modal === 'refund' && <RefundModal onClose={closeRefund} />}
 
       {showRequestTerms && <RequestTermsModal onClose={() => setShowRequestTerms(false)} />}
       {successMessage && <SuccessModal message={successMessage} onClose={() => setSuccessMessage('')} />}

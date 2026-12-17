@@ -186,6 +186,32 @@ service cloud.firestore {
       allow read, delete: if isAdmin();
       allow create, update: if false;
     }
+    // Public refund form (machine sign QR codes and the footer link). Admins read and manage them.
+    match /refundRequests/{requestId} {
+      allow create: if request.resource.data.keys().hasOnly([
+                      'name', 'email', 'phone', 'location', 'machineId', 'purchasedAt', 'item', 'amount', 'payment',
+                      'cardLast4', 'problem', 'details', 'photoCount', 'turnstileToken', 'submittedAt', 'status']) &&
+                    request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80 &&
+                    request.resource.data.email is string &&
+                    request.resource.data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+                    request.resource.data.email.size() <= 200 &&
+                    request.resource.data.location is string && request.resource.data.location.size() > 0 && request.resource.data.location.size() <= 120 &&
+                    request.resource.data.item is string && request.resource.data.item.size() > 0 && request.resource.data.item.size() <= 120 &&
+                    request.resource.data.amount is string && request.resource.data.amount.matches('^[0-9]{1,3}([.][0-9]{1,2})?$') &&
+                    request.resource.data.payment in ['card', 'apple-pay', 'google-pay', 'cash'] &&
+                    request.resource.data.problem in ['no-vend', 'double-charge', 'wrong-item', 'stuck', 'bad-item', 'other'] &&
+                    request.resource.data.photoCount is int && request.resource.data.photoCount >= 0 && request.resource.data.photoCount <= 3 &&
+                    (!('cardLast4' in request.resource.data) || request.resource.data.cardLast4 == '' || request.resource.data.cardLast4.matches('^[0-9]{4}$')) &&
+                    request.resource.data.status == 'new' &&
+                    request.resource.data.submittedAt == request.time &&
+                    optStr(request.resource.data, 'phone', 15) &&
+                    optStr(request.resource.data, 'machineId', 20) &&
+                    optStr(request.resource.data, 'purchasedAt', 16) &&
+                    optStr(request.resource.data, 'details', 2000) &&
+                    optStr(request.resource.data, 'turnstileToken', 4096);
+      allow read, update, delete: if isAdmin();
+    }
+
     match /settings/{docId} {
       allow read, write: if isAdmin();
     }
