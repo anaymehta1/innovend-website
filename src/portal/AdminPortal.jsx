@@ -12,7 +12,7 @@ import { httpsCallable } from 'firebase/functions';
 import {
   Users, Building2, Zap, FileText, Inbox, BarChart3, Shield, Settings, UserPlus, Search, RefreshCw, Download,
   Edit, Trash2, Mail, Send, Ban, CheckCircle2, AlertTriangle, Copy, LayoutDashboard, Plus, Activity,
-  ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X,
+  ExternalLink, KeyRound, LogOut, Upload, MessageSquare, X, Package,
 } from 'lucide-react';
 import { functions } from '../services/firebase';
 import { db } from '../services/db';
@@ -24,6 +24,7 @@ import AnalyticsTab from './AnalyticsTab';
 import MachineIdFix from './MachineIdFix';
 import OutreachTab from './OutreachTab';
 import LiveChatTab from './LiveChatTab';
+import VendOps from './VendOps';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
   fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
@@ -40,6 +41,7 @@ const TABS = [
   { id: 'clients', label: 'Clients', icon: Users },
   { id: 'businesses', label: 'Businesses', icon: Building2 },
   { id: 'machines', label: 'Machines', icon: Zap },
+  { id: 'vending', label: 'Vending Ops', icon: Package },
   { id: 'leads', label: 'Service Requests', icon: FileText },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'chat', label: 'Live chat', icon: MessageSquare },
@@ -229,6 +231,7 @@ export default function AdminPortal({ onExit }) {
         {tab === 'clients' && <ClientsTab {...ctx} />}
         {tab === 'businesses' && <BusinessesTab {...ctx} />}
         {tab === 'machines' && <MachinesTab {...ctx} />}
+        {tab === 'vending' && <VendOps {...ctx} />}
         {tab === 'leads' && <LeadsTab {...ctx} />}
         {tab === 'inbox' && <InboxTab {...ctx} />}
         {tab === 'chat' && <LiveChatTab {...ctx} />}

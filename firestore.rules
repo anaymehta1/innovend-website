@@ -189,6 +189,19 @@ service cloud.firestore {
     match /settings/{docId} {
       allow read, write: if isAdmin();
     }
+    // Vending Ops (admin only): product catalog and stock, planograms, service visits, purchases.
+    match /vendProducts/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /vendPlanograms/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /vendVisits/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /vendPurchases/{id} {
+      allow read, write: if isAdmin();
+    }
 
     match /failedAdminLogins/{loginId} {
       allow read: if isAdmin();
