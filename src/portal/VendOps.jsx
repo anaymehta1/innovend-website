@@ -10,7 +10,7 @@ import {
   Package, ClipboardList, Grid3x3, Route, BarChart3, LayoutDashboard, Plus, Download, Trash2, Printer, MapPin,
   AlertTriangle, ShoppingCart, RefreshCw, Search,
 } from 'lucide-react';
-import { db } from '../services/firebase';
+import { db } from '../services/db';
 import {
   Modal, Field, Input, Select, Button, Badge, Card, Empty, ErrorNote, fmtDate, toInputDate, friendlyError, exportCsv, cx, machineLabel,
 } from './ui';
