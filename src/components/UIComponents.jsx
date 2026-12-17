@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ChevronUp, Cookie, X } from 'lucide-react';
 
 // Back to Top Button Component
@@ -64,10 +64,23 @@ export function CookieConsent({ onLearnMore, onDecline }) {
     if (onDecline) onDecline();
   };
 
+  // While the banner shows, pad the bottom of the page by its height so the footer links
+  // underneath it can still be reached and tapped.
+  const bannerRef = useRef(null);
+  useEffect(() => {
+    const el = bannerRef.current;
+    if (!showBanner || !el) return undefined;
+    const pad = () => { document.body.style.paddingBottom = `${el.offsetHeight}px`; };
+    pad();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(pad) : null;
+    if (ro) ro.observe(el);
+    return () => { if (ro) ro.disconnect(); document.body.style.paddingBottom = ''; };
+  }, [showBanner]);
+
   if (!showBanner) return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 animate-slide-up">
+    <div ref={bannerRef} className="fixed bottom-0 left-0 right-0 z-[45] animate-slide-up">
       <div className="bg-slate-900/98 backdrop-blur-md border-t border-blue-400/30 shadow-2xl">
         <div className="max-w-7xl mx-auto px-4 py-6">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">

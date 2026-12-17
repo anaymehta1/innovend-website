@@ -1,21 +1,12 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { Dialog } from '../components/AuthModals';
 
 export function PrivacyPolicyModal({ onClose }) {
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-slate-900 rounded-2xl max-w-4xl w-full border border-blue-400/30 shadow-2xl my-8">
-        <div className="p-6 border-b border-gray-700 flex justify-between items-center sticky top-0 bg-slate-900 z-10">
-          <h2 className="text-3xl font-bold">Privacy Policy</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">
-            <X className="w-6 h-6" />
-          </button>
-        </div>
-
-        <div className="p-6 max-h-[70vh] overflow-y-auto">
+    <Dialog title="Privacy Policy" onClose={onClose} wide testId="privacy-modal">
           <div className="space-y-6 text-gray-300">
             <p className="text-sm text-gray-400">
-              <strong>Last Updated:</strong> January 9, 2026
+              <strong>Last Updated:</strong> December 17, 2026
             </p>
 
             <div>
@@ -33,6 +24,7 @@ export function PrivacyPolicyModal({ onClose }) {
                 <li><strong>Account Information:</strong> Username, password (encrypted), and account preferences</li>
                 <li><strong>Service Request Information:</strong> Details about your vending machine needs and preferences</li>
                 <li><strong>Usage Information:</strong> How you interact with our website and services, and your approximate city and state based on your internet connection. We do not store your IP address.</li>
+                <li><strong>Refund Requests:</strong> If you ask for a refund, we save what you tell us about the purchase (item, amount, time, location and how you paid, including the last 4 digits of your card if you give them) and any photos you add. We use them only to look into and settle your refund. We never ask for your full card number.</li>
                 <li><strong>Chat Messages:</strong> If you use the chat on our website, we save the conversation, the page you were on, and any contact details you share, so we can answer and follow up. The first replies come from an automated assistant.</li>
                 <li><strong>Email Engagement:</strong> Our business outreach emails may include a link and a small image that tell us if the email was opened, if a link was clicked, and which pages of our site were visited from it. You can unsubscribe with the link in any of these emails.</li>
                 <li><strong>Cookies and Tracking:</strong> We use cookies to enhance your browsing experience and analyze site traffic</li>
@@ -178,17 +170,6 @@ export function PrivacyPolicyModal({ onClose }) {
               </p>
             </div>
           </div>
-        </div>
-
-        <div className="p-6 border-t border-gray-700 flex-shrink-0">
-          <button
-            onClick={onClose}
-            className="w-full py-3 bg-blue-500 hover:bg-blue-600 rounded-lg font-semibold transition"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
