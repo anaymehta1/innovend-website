@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 import { BackToTopButton, CookieConsent, OfflineIndicator } from './components/UIComponents';
 import SiteNav from './components/SiteNav';
+import ErrorBoundary from './components/ErrorBoundary';
 import PublicHome from './pages/PublicHome';
 import { BusyOverlay } from './components/BusyOverlay';
 import { useScrollSpy } from './hooks/useScrollSpy';
@@ -39,7 +40,7 @@ const InterestPage = pick(loadOutreachPages, 'InterestPage');
 const UnsubscribePage = pick(loadOutreachPages, 'UnsubscribePage');
 const NotFoundPage = React.lazy(() => import('./pages/NotFound'));
 if (typeof window !== 'undefined') {
-  const warm = () => { loadRequest(); loadAuth(); loadChat(); };
+  const warm = () => { [loadRequest, loadAuth, loadChat].forEach((load) => load().catch(() => { /* tried again when opened */ })); };
   window.addEventListener('load', () => (window.requestIdleCallback ? window.requestIdleCallback(warm, { timeout: 3000 }) : setTimeout(warm, 1500)), { once: true });
 }
 // Paths the site knows; anything else shows the "page not found" page.
@@ -267,6 +268,7 @@ const InnoVendWebsite = () => {
         )}
       </main>
 
+      <ErrorBoundary>
       <React.Suspense fallback={null}>
       {modal === 'request' && (
         <ServiceRequestModal
@@ -289,12 +291,13 @@ const InnoVendWebsite = () => {
       {showPrivacyPolicy && <PrivacyPolicyModal onClose={() => setShowPrivacyPolicy(false)} />}
       {showTermsOfService && <TermsOfServiceModal onClose={() => setShowTermsOfService(false)} />}
       </React.Suspense>
+      </ErrorBoundary>
 
       {!isWelcomeRoute && !inPortal && !isUnsubscribeRoute && !isNotFound && (
-        <React.Suspense fallback={null}><ChatWidget
+        <ErrorBoundary silent><React.Suspense fallback={null}><ChatWidget
           section={isInterestRoute ? describeSection('/interested') : describeSection(activeSection === 'home' ? '/' : `/#${activeSection}`)}
           onRequest={() => setModal('request')}
-        /></React.Suspense>
+        /></React.Suspense></ErrorBoundary>
       )}
       <BusyOverlay />
       <BackToTopButton />

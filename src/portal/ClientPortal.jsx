@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ClientDocuments, FileLink } from './Documents';
 import {
   Modal, Field, Input, Select, Textarea, Button, Card, Empty, ErrorNote, SuccessNote, StatusBadge, Badge,
-  fmtDate, timeAgo, toDate, fmtPhone, friendlyError, MACHINE_TYPES, cx,
+  fmtDate, timeAgo, toDate, friendlyError, MACHINE_TYPES, cx,
   isStrongPassword, PasswordChecklist, PASSWORD_RULE_TEXT, machineLabel,
 } from './ui';
 

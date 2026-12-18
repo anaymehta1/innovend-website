@@ -196,7 +196,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
       </section>
 
       {/* About */}
-      <section id="about" className="scroll-mt-16 py-24 sm:py-28">
+      <section id="about" className="py-24 sm:py-28">
         <div className="mx-auto grid max-w-7xl items-center gap-14 px-4 sm:px-6 lg:grid-cols-2 lg:px-8">
           <div>
             <SectionHeading center={false} eyebrow="About InnoVend" title="Modern vending, run by a local team" />
@@ -224,7 +224,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
       </section>
 
       {/* Services: benefits + how it works */}
-      <section id="services" className="scroll-mt-16 border-t border-white/5 bg-slate-900/30 py-24 sm:py-28">
+      <section id="services" className="border-t border-white/5 bg-slate-900/30 py-24 sm:py-28">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <SectionHeading eyebrow="Services" title="Why businesses choose InnoVend" text="Complete vending service that makes your space better for the people in it, at no cost to you." />
           <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -237,7 +237,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
             ))}
           </div>
 
-          <div id="how-it-works" className="scroll-mt-24 pt-24">
+          <div id="how-it-works" className="pt-24">
             <SectionHeading eyebrow="How It Works" title="From request to stocked machine in four steps" />
             <ol className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               {STEPS.map(({ icon: Icon, title, text }, i) => (
@@ -261,7 +261,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
       </section>
 
       {/* Machines */}
-      <section id="machines" className="scroll-mt-16 py-24 sm:py-28">
+      <section id="machines" className="py-24 sm:py-28">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <SectionHeading eyebrow="Machines" title="The right machine for your space" text="State of the art machines in a range of sizes, picked to fit your location and traffic." />
           <div className="mt-14 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
@@ -282,7 +282,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
       </section>
 
       {/* Products */}
-      <section id="products" className="scroll-mt-16 border-t border-white/5 bg-slate-900/30 py-24 sm:py-28">
+      <section id="products" className="border-t border-white/5 bg-slate-900/30 py-24 sm:py-28">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <SectionHeading eyebrow="Products" title="Popular snacks and drinks, stocked for you" text="A wide selection of the brands people reach for. Your mix can be customized." />
           <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -300,7 +300,7 @@ export default function PublicHome({ onRequest, onSection, onShowPrivacy, onShow
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="scroll-mt-16 py-24 sm:py-28">
+      <section id="faq" className="py-24 sm:py-28">
         <div className="mx-auto grid max-w-7xl gap-12 px-4 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:px-8">
           <div>
             <SectionHeading center={false} eyebrow="FAQ" title="Questions, answered" text="Anything else on your mind? We are happy to help." />

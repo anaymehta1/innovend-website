@@ -28,7 +28,7 @@ import RefundsTab from './RefundsTab';
 import VendOps from './VendOps';
 import {
   Modal, Field, Input, Select, Textarea, Button, Badge, StatusBadge, Card, Empty, ErrorNote, SuccessNote,
-  fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, copyText, cx,
+  fmtDate, timeAgo, toDate, toInputDate, fmtPhone, friendlyError, exportCsv, cx,
   MACHINE_TYPES, MACHINE_STATUSES, FACILITY_LOCATIONS, BUSINESS_TYPES, MACHINE_ID_RE, nextMachineId, machineLabel,
 } from './ui';
 
